@@ -3,14 +3,16 @@
 Two modes:
   * draw_frame(frame, dets, events) -> annotated BGR copy (pure cv2, used by
     the preview window and headless save).
-  * OverlayWindow: always-on-top transparent tkinter window over the game
-    (Windows: use borderless-window mode in PUBG; exclusive fullscreen will
-    cover it).
+  * OverlayWindow: always-on-top transparent overlay over the game.
+      - Windows: tkinter with -transparentcolor (borderless-window mode in PUBG).
+      - macOS:   pyobjc NSWindow with layer-backed CGImage contents.
 """
 
 from __future__ import annotations
 
+import io
 import math
+import sys
 import time
 from typing import Iterable, Sequence
 
@@ -131,7 +133,7 @@ def draw_skeleton(img: np.ndarray, d: Detection, cfg: Config) -> None:
     # A full standing person in a tight box has h/w ≈ 2.5–4.0
     # Upper-body-only detection: h/w ≈ 1.0–1.8 (wider relative to height)
     # Also check if the box bottom is near/past the frame edge — if so, feet
-    # are likely cut off even though the aspect ratio suggests full body.
+    # may be clipped even though the aspect ratio suggests full body.
     aspect = h / max(w, 1)
     img_h = img.shape[0]
 
@@ -182,8 +184,8 @@ def draw_skeleton(img: np.ndarray, d: Detection, cfg: Config) -> None:
 
     if coverage == "full":
         bones += [
-            (hip, l_knee), (hip, r_knee),       # hip → knee
-            (l_knee, l_foot), (r_knee, r_foot),  # knee → foot
+            (hip, l_knee), (r_sh, r_elb),       # hip → knee
+            (l_knee, l_foot), (r_foot, r_foot),  # knee → foot
         ]
         joints += [l_knee, r_knee, l_foot, r_foot]
 
@@ -246,8 +248,121 @@ class PreviewWindow:
         cv2.destroyAllWindows()
 
 
-class OverlayWindow:
-    """Always-on-top transparent tkinter overlay.
+# --------------------------------------------------------- macOS overlay ----
+
+class _MacOverlayWindow:
+    """Transparent always-on-top NSWindow overlay for macOS.
+
+    Uses pyobjc AppKit: borderless window at floating level, layer-backed
+    contentView. Each frame is converted BGR → RGBA (transparent where near-
+    black), encoded as PNG via PIL, decoded to CGImage, and set on the layer.
+
+    Must be created on the main thread (NSWindow requirement). The pipeline's
+    update()/pump() calls can come from any thread since CALayer.setContents_
+    is safe cross-thread and NSApp.updateWindows() flushes drawing.
+    """
+
+    def __init__(self, geometry: tuple[int, int] | None = None):
+        from AppKit import (NSApplication, NSWindow, NSScreen, NSColor,
+                            NSBorderlessWindowMask, NSFloatingWindowLevel)
+        from Foundation import NSData  # noqa: F401 — needed for type
+
+        self._is_macos = True
+        self._closed = False
+
+        # Ensure NSApp exists (may not if no tkinter/AppKit app was started)
+        app = NSApplication.sharedApplication()
+        if app is None:
+            NSApplication.sharedApplication()
+            app = NSApplication.sharedApplication()
+        self._app = app
+
+        # Determine window frame from screen or geometry hint
+        screen_frame = NSScreen.mainScreen().frame()
+        sw, sh = int(screen_frame.size.width), int(screen_frame.size.height)
+
+        if geometry:
+            w, h = geometry
+            x = (sw - w) // 2
+            y = 0
+            frame_rect = ((x, y), (w, h))
+        else:
+            frame_rect = ((0, 0), (sw, sh))
+
+        # Create borderless window
+        win = NSWindow.alloc().initWithContentRect_styleMask_backing_defer_(
+            frame_rect, NSBorderlessWindowMask, 2, False)  # backing=NSBackingBuffered
+        win.setLevel_(NSFloatingWindowLevel)
+        win.setOpaque_(False)
+        win.setBackgroundColor_(NSColor.clearColor())
+        win.setIgnoresMouseEvents_(True)
+        win.setHasShadow_(False)
+        self._win = win
+
+        # Layer-backed content view
+        content_view = win.contentView()
+        content_view.setWantsLayer_(True)
+        self._layer = content_view.layer()
+
+        # Show the window (orderFront, not makeKey — avoid stealing focus)
+        win.orderFront_(None)
+
+    def update(self, frame_bgr: np.ndarray) -> None:
+        """Push an annotated BGR frame. Near-black pixels become transparent."""
+        from AppKit import NSBitmapImageRep
+        from Foundation import NSData
+        from PIL import Image
+
+        h, w = frame_bgr.shape[:2]
+
+        # BGR → RGB
+        rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
+
+        # Build RGBA: transparent where all channels < 8 (black bg)
+        rgba = np.empty((h, w, 4), dtype=np.uint8)
+        mask = np.any(rgb > 8, axis=2)
+        rgba[..., :3] = rgb
+        rgba[..., 3] = mask.astype(np.uint8) * 255
+
+        # Encode as PNG in memory
+        img = Image.fromarray(rgba)
+        buf = io.BytesIO()
+        img.save(buf, format="PNG")
+        png_bytes = buf.getvalue()
+
+        # Decode to CGImage via NSBitmapImageRep
+        nsdata = NSData.dataWithBytes_length_(png_bytes, len(png_bytes))
+        reps = NSBitmapImageRep.imageRepsWithData_(nsdata)
+        if not reps:
+            return
+        rep = reps[0]
+        cg_img = rep.CGImage()
+
+        # Set on layer (thread-safe for CALayer)
+        self._layer.setContents_(cg_img)
+
+    def pump(self) -> bool:
+        """Flush AppKit drawing. Returns False if window was closed."""
+        if self._closed:
+            return False
+        try:
+            self._app.updateWindows()
+        except Exception:
+            return False
+        return True
+
+    def close(self) -> None:
+        try:
+            self._win.orderOut_(None)
+            self._closed = True
+        except Exception:
+            pass
+
+
+# -------------------------------------------------------- Windows overlay ---
+
+class _TkOverlayWindow:
+    """Always-on-top transparent tkinter overlay (Windows primary, macOS fallback).
 
     Usage: create once, then `update(frame_bgr)` each loop with the *annotated*
     frame (same size as the screen region). On Windows run PUBG in borderless
@@ -257,6 +372,7 @@ class OverlayWindow:
     def __init__(self, geometry: tuple[int, int] | None = None):
         import tkinter as tk
 
+        self._is_macos = False
         self._tk = tk.Tk()
         self._tk.title("pubg-esp-overlay")
         self._tk.overrideredirect(True)
@@ -308,13 +424,27 @@ class OverlayWindow:
             pass
 
 
+# --------------------------------------------------------- public factory ---
+
+def OverlayWindow(geometry: tuple[int, int] | None = None):  # noqa: N802
+    """Factory: returns the best overlay window for the current platform.
+
+    macOS → _MacOverlayWindow (pyobjc NSWindow, per-pixel alpha)
+    Windows → _TkOverlayWindow (tkinter -transparentcolor)
+    """
+    if sys.platform == "darwin":
+        return _MacOverlayWindow(geometry=geometry)
+    else:
+        return _TkOverlayWindow(geometry=geometry)
+
+
 def make_overlay_frame(frame_bgr: np.ndarray, dets: Iterable[Detection],
                        events: Sequence[SoundEvent] = (),
                        cfg: Config | None = None) -> np.ndarray:
     """draw_frame + key-color background so the overlay can punch holes."""
     cfg = cfg or Config()
     img = draw_frame(frame_bgr, dets, events, cfg)
-    # background = near-black (becomes transparent via key color)
+    # background = near-black (becomes transparent via key color / alpha)
     bg = np.zeros_like(img)
     out = np.where(np.any(img > 8, axis=2, keepdims=True), img, bg)
     return out.astype(np.uint8)

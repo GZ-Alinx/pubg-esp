@@ -12,6 +12,12 @@ dependencies = [
     "imageio-ffmpeg==0.8.2",
 ]
 
+[project.optional-dependencies]
+macos = [
+    "pyobjc-core>=10.0",
+    "pyobjc-framework-Cocoa>=10.0",
+]
+
 [project.scripts]
 pubg-esp = "pubg_esp.pipeline:main"
 pubg-esp-gui = "pubg_esp.gui:launch_gui"
