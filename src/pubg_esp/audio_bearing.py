@@ -7,8 +7,19 @@ degrees around the player (0 = straight ahead/behind axis, negative = left).
 Known v1 limitation: pure stereo panning cannot separate front from back.
 v2 options: HRTF spectral cues, or a 3rd virtual channel via matrix decode.
 
-Onset detection: block energy vs an EMA of recent energy; a spike over
-`onset_ratio` fires a SoundEvent (gunshot vs footstep by strength).
+Onset detection uses two windows over the same block stream:
+
+* gate window (`window_ms`, short): first-difference ("HF") energy of each
+  channel vs an EMA with an absolute floor. A footstep is a sharp transient;
+  ambience beds are smooth, so HF energy separates them by ~30x even when the
+  bed's raw energy would drown a quiet step (the H-scenario miss mode).
+* kind window (`kind_window_ms`, longer): raw energy from the onset block's
+  start, sqrt-scaled. A gunshot keeps its thump across the whole window while
+  a footstep decays away, so this splits the two kinds even though the short
+  gate window alone cannot (50ms of a crack reads < threshold).
+
+Bearing is read from the onset block itself; near-centre onsets fall back to
+a smoothed EMA because pan carries no side information there.
 """
 
 from __future__ import annotations
@@ -37,47 +48,124 @@ class AudioBearingAnalyzer:
     def __init__(self, cfg: Config | None = None):
         self.cfg = cfg or Config()
         self.win = max(1, int(self.cfg.sample_rate * self.cfg.window_ms / 1000))
+        self.kind_win = max(1, int(self.cfg.sample_rate * self.cfg.kind_window_ms / 1000))
         self._energy_ema: float | None = None
-        self._bearing_ema: float = 0.0
+        self._bearing_ema: float = 0.0   # fallback for near-centre onsets only
+        # pending onset: (bearing, t, sample_buf) captured at gate fire;
+        # strength/kind filled once enough samples accumulate for kind window
+        self._pending: tuple[float, float, list[np.ndarray]] | None = None
 
     def bearing_of(self, block: np.ndarray) -> float:
-        """Bearing angle for one stereo block, no onset gating."""
+        """Bearing angle for one stereo block, no onset gating.
+
+        Constant-power pan is monotonic and near-linear on the -90..+90 axis
+        (measured: true -60deg reads ~-78deg, i.e. slightly *expanded* at hard
+        pans, not compressed). `pan_gain` / `pan_offset_deg` are a linear trim
+        for real game audio; both default to identity until calibrated on the
+        actual output device (see test_scenarios.py).
+        """
         l = float(np.mean(block[:, 0] ** 2))
         r = float(np.mean(block[:, 1] ** 2))
         pan = (l - r) / (l + r + 1e-9)      # >0 => left louder
-        return -pan * 90.0                   # left => negative degrees
+        raw = -pan * 90.0                    # left => negative degrees
+        deg = raw * self.cfg.pan_gain + self.cfg.pan_offset_deg
+        return float(max(-90.0, min(90.0, deg)))
 
-    def process_block(self, block: np.ndarray) -> SoundEvent | None:
+    def process_block(self, block: np.ndarray, t: float | None = None) -> SoundEvent | None:
+        """`t` stamps the event time — pass video time for offline playback.
+
+        Onset gate: HF (first-difference) energy of the short gate window vs a
+        running EMA with an absolute floor. The EMA decays toward current energy
+        on *every* block (including fired ones, just slower) so a loud burst
+        cannot freeze the threshold high and mask the next quiet transient —
+        that was the B/F/G/H miss mode. HF energy is what makes footsteps under
+        an ambience bed detectable: beds are smooth rumble, steps are cracks.
+
+        Bearing: the event reports the onset block's own instantaneous bearing.
+        A smoothed EMA of every block drags hard pans toward centre (silence
+        blocks read ~0deg) and cold-starts at 0, so it is kept only as a
+        fallback for near-centre onsets where pan carries no signal anyway.
+
+        Kind: raw energy over the longer kind window starting at the onset
+        block's first sample. Since the caller feeds one gate block at a time,
+        we accumulate samples after the onset until kind_win is reached, then
+        emit. A gunshot's thump fills the whole window; a footstep decays away
+        within it — that splits the two kinds when the short HF gate alone
+        cannot (a 50ms crack reads below the strength threshold).
+        """
         if block.ndim != 2 or block.shape[1] < 2 or len(block) == 0:
             return None
         block = block[:, :2].astype(np.float64)
 
-        el = float(np.mean(block[:, 0] ** 2))
-        er = float(np.mean(block[:, 1] ** 2))
-        energy = el + er
-
         bearing = self.bearing_of(block)
-        a = self.cfg.smoothing_alpha
-        self._bearing_ema = a * bearing + (1 - a) * self._bearing_ema
 
-        # onset gate against running energy EMA
+        # HF energy of the gate window: mean squared first difference per channel.
+        # np.diff along samples approximates a high-pass; smooth beds contribute
+        # almost nothing, transients dominate.
+        if len(block) < 2:
+            return None
+        d = np.diff(block, axis=0)
+        hf_energy = float(np.mean(d[:, 0] ** 2)) + float(np.mean(d[:, 1] ** 2))
+
+        # onset gate against running HF-energy EMA with absolute floor
         if self._energy_ema is None:
-            self._energy_ema = energy
+            self._energy_ema = hf_energy
             return None
-        threshold = max(self._energy_ema * self.cfg.onset_ratio, 1e-6)
-        fired = energy > threshold and energy > self.cfg.min_strength
+        threshold = max(self._energy_ema * self.cfg.onset_ratio,
+                        self.cfg.min_energy_floor)
+        fired = hf_energy > threshold and hf_energy > self.cfg.min_strength
 
-        # decay the EMA toward current energy — but hold it while an onset is
-        # firing, otherwise a sustained loud burst only triggers on block one
-        if not fired:
-            self._energy_ema = 0.9 * self._energy_ema + 0.1 * energy
+        # decay toward current energy; hold back a little while firing so one
+        # loud burst does not instantly re-arm the gate on its own tail
+        alpha = 0.1 if fired else 0.25
+        self._energy_ema = (1 - alpha) * self._energy_ema + alpha * hf_energy
 
-        if not fired:
-            return None
+        event_t = t if t is not None else time.time()
 
-        strength = min(1.0, math.sqrt(energy))
-        kind = "gunshot" if strength >= self.cfg.gunshot_strength else "footstep"
-        return SoundEvent(bearing_deg=self._bearing_ema, strength=strength, kind=kind)
+        # --- pending kind-window accumulation ---
+        # If a previous onset is still waiting for samples, append this block.
+        result: SoundEvent | None = None
+        if self._pending is not None:
+            pend_bearing, pend_t, buf = self._pending  # type: ignore[misc]
+            buf.append(block)
+            total = sum(len(b) for b in buf)
+            if total >= self.kind_win:
+                kind_buf = np.concatenate(buf, axis=0)[: self.kind_win]
+                kl = float(np.mean(kind_buf[:, 0] ** 2))
+                kr = float(np.mean(kind_buf[:, 1] ** 2))
+                e_raw = kl + kr          # total stereo energy (not per-channel avg)
+                strength = min(1.0, math.sqrt(e_raw))
+                kind = "gunshot" if strength >= self.cfg.gunshot_strength else "footstep"
+                result = SoundEvent(bearing_deg=pend_bearing, strength=strength,
+                                    kind=kind, t=pend_t)
+                self._pending = None
+
+        # --- onset gate fire ---
+        if fired and self._pending is None:
+            # near-centre onset: pan is meaningless there (a source straight ahead
+            # reads ~0deg with no side information), fall back to the EMA of recent
+            # audible blocks; otherwise trust the onset block itself
+            if hf_energy > self.cfg.min_strength:
+                a = self.cfg.smoothing_alpha
+                self._bearing_ema = a * bearing + (1 - a) * self._bearing_ema
+            event_bearing = self._bearing_ema if abs(bearing) < 8.0 else bearing
+
+            # start accumulating kind-window samples from this block forward
+            self._pending = (event_bearing, event_t, [block])
+
+            # if the onset block alone already spans the kind window, emit now
+            total = len(block)
+            if total >= self.kind_win:
+                kl = float(np.mean(block[:, 0] ** 2))
+                kr = float(np.mean(block[:, 1] ** 2))
+                e_raw = kl + kr          # total stereo energy (not per-channel avg)
+                strength = min(1.0, math.sqrt(e_raw))
+                kind = "gunshot" if strength >= self.cfg.gunshot_strength else "footstep"
+                result = SoundEvent(bearing_deg=event_bearing, strength=strength,
+                                    kind=kind, t=event_t)
+                self._pending = None
+
+        return result
 
 
 class SoundEventRing:

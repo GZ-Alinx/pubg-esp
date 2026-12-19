@@ -5,5 +5,8 @@ __pycache__/
 scripts/bus.jpg
 scripts/detect_out.jpg
 out.jpg
+out_pipeline.jpg
 .DS_Store
-uv.lockout_pipeline.jpg
+uv.lock
+out/
+assets/*.mp4

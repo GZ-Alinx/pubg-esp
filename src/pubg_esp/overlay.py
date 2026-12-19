@@ -45,11 +45,16 @@ def draw_esp_box(img: np.ndarray, d: Detection, cfg: Config) -> None:
 
 
 def draw_bearing_arrows(img: np.ndarray, events: Sequence[SoundEvent],
-                        cfg: Config) -> None:
-    """Ring of arrows around screen center pointing at sound bearings."""
+                        cfg: Config, now: float | None = None) -> None:
+    """Ring of arrows around screen center pointing at sound bearings.
+
+    `now` is the current clock used for fade — pass video time when replaying a
+    file offline (event timestamps then live on that same timeline).
+    """
     h, w = img.shape[:2]
     cx, cy = w // 2, h // 2
     r = cfg.arrow_len
+    now = now if now is not None else time.time()
 
     for ev in events:
         # bearing -90..+90 -> angle on screen (0=up/forward)
@@ -61,7 +66,7 @@ def draw_bearing_arrows(img: np.ndarray, events: Sequence[SoundEvent],
 
         col = cfg.gunshot_color if ev.kind == "gunshot" else cfg.footstep_color
         # fade with age
-        age = time.time() - ev.t
+        age = now - ev.t
         alpha = max(0.15, 1.0 - age / cfg.event_ttl_s)
         col = tuple(int(c * alpha + bg * (1 - alpha)) for c, bg in zip(col, (20, 20, 20)))
 
@@ -72,20 +77,40 @@ def draw_bearing_arrows(img: np.ndarray, events: Sequence[SoundEvent],
             hy = int(tip_y + 14 * math.cos(ang + side * 0.5))
             cv2.line(img, (tip_x, tip_y), (hx, hy), col, 3, cv2.LINE_AA)
 
-        if ev.kind == "gunshot":
-            cv2.putText(img, "GUN", (cx - 18, cy + r + 24),
-                        cv2.FONT_HERSHEY_SIMPLEX, 0.5, cfg.gunshot_color, 1, cv2.LINE_AA)
+        # degree readout at the tip: "L72" / "R48" — turn your view this far
+        if cfg.show_bearing_label:
+            side = "L" if ev.bearing_deg < 0 else "R"
+            label = f"{side}{abs(ev.bearing_deg):.0f}"
+            tw, th = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.55, 2)[0]
+            lx = int(np.clip(tip_x - tw // 2, 4, w - tw - 4))
+            ly = int(np.clip(tip_y - 10, th + 6, h - 6))
+            cv2.putText(img, label, (lx, ly), cv2.FONT_HERSHEY_SIMPLEX,
+                        0.55, col, 2, cv2.LINE_AA)
+
+    # legend under the ring: which colour is which source
+    if events and cfg.show_bearing_label:
+        kinds = {ev.kind for ev in events}
+        lx, ly = cx - r, cy + r + 26
+        for kind in ("gunshot", "footstep"):
+            if kind not in kinds:
+                continue
+            txt = "GUNSHOT" if kind == "gunshot" else "FOOTSTEP"
+            col = cfg.gunshot_color if kind == "gunshot" else cfg.footstep_color
+            cv2.putText(img, txt, (lx, ly), cv2.FONT_HERSHEY_SIMPLEX,
+                        0.5, col, 1, cv2.LINE_AA)
+            lx += int(cv2.getTextSize(txt, cv2.FONT_HERSHEY_SIMPLEX, 0.5, 1)[0][0]) + 18
 
 
 def draw_frame(frame: np.ndarray, dets: Iterable[Detection],
-               events: Sequence[SoundEvent] = (), cfg: Config | None = None) -> np.ndarray:
-    """Annotated copy of one frame."""
+               events: Sequence[SoundEvent] = (), cfg: Config | None = None,
+               now: float | None = None) -> np.ndarray:
+    """Annotated copy of one frame. `now` = clock for arrow fade (video time)."""
     cfg = cfg or Config()
     img = frame.copy()
     for d in dets:
         draw_esp_box(img, d, cfg)
     if events:
-        draw_bearing_arrows(img, events, cfg)
+        draw_bearing_arrows(img, events, cfg, now=now)
     return img
 
 

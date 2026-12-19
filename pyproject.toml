@@ -9,6 +9,7 @@ dependencies = [
     "mss>=9.0",
     "numpy>=1.26",
     "sounddevice>=0.4",
+    "imageio-ffmpeg==0.8.2",
 ]
 
 [project.scripts]
