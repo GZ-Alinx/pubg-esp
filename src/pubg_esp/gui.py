@@ -229,34 +229,34 @@ class ControlPanel:
 
         SectionHeader(f, "模型与推理").pack(fill=tk.X, padx=16, pady=(12, 4))
 
-        self.dd_model = Dropdown(f, "模型文件", ["yolo26n.pt", "best.pt", "yolov8n.pt"],
+        self.dd_model = Dropdown(f, "识别模型", ["yolo26n.pt", "best.pt", "yolov8n.pt"],
                                  default=self.cfg.model)
         self.dd_model.pack(fill=tk.X, padx=16, pady=4)
 
-        self.dd_device = Dropdown(f, "推理设备", ["自动", "mps", "cpu", "0"],
+        self.dd_device = Dropdown(f, "运算设备（显卡/芯片）", ["自动", "mps", "cpu", "0"],
                                   default="自动")
         self.dd_device.pack(fill=tk.X, padx=16, pady=4)
 
-        self.sl_conf = Slider(f, "置信度阈值", 0.05, 0.95, self.cfg.conf,
+        self.sl_conf = Slider(f, "识别灵敏度（越高越严格，漏检少误报多）", 0.05, 0.95, self.cfg.conf,
                               command=lambda v: setattr(self.cfg, 'conf', v))
         self.sl_conf.pack(fill=tk.X, padx=16, pady=4)
 
-        self.sl_iou = Slider(f, "NMS IoU", 0.20, 0.80, self.cfg.iou,
+        self.sl_iou = Slider(f, "框重叠去重（越低，重叠框合并越狠）", 0.20, 0.80, self.cfg.iou,
                              command=lambda v: setattr(self.cfg, 'iou', v))
         self.sl_iou.pack(fill=tk.X, padx=16, pady=4)
 
-        self.dd_imgsz = Dropdown(f, "推理尺寸", ["640", "960", "1280"],
+        self.dd_imgsz = Dropdown(f, "画面精度（越大越准但更吃性能）", ["640", "960", "1280"],
                                  default=str(self.cfg.imgsz),
                                  command=lambda v: setattr(self.cfg, 'imgsz', int(v)))
         self.dd_imgsz.pack(fill=tk.X, padx=16, pady=4)
 
         SectionHeader(f, "帧率控制").pack(fill=tk.X, padx=16, pady=(12, 4))
 
-        self.sl_detect_every = Slider(f, "检测间隔 (每N帧)", 1, 5, float(self.cfg.detect_every_n_frames),
+        self.sl_detect_every = Slider(f, "检测频率（每几帧扫一次，越大越省性能）", 1, 5, float(self.cfg.detect_every_n_frames),
                                       resolution=1, command=lambda v: setattr(self.cfg, 'detect_every_n_frames', int(v)))
         self.sl_detect_every.pack(fill=tk.X, padx=16, pady=4)
 
-        self.sl_track_smooth = Slider(f, "框平滑 (EMA)", 0.1, 0.95, self.cfg.track_smoothing,
+        self.sl_track_smooth = Slider(f, "描边框平滑度（越高框越稳不抖）", 0.1, 0.95, self.cfg.track_smoothing,
                                       command=lambda v: setattr(self.cfg, 'track_smoothing', v))
         self.sl_track_smooth.pack(fill=tk.X, padx=16, pady=4)
 
@@ -264,43 +264,43 @@ class ControlPanel:
         f = tk.Frame(nb, bg=BG_CARD)
         nb.add(f, text=" 声音方位 ")
 
-        SectionHeader(f, "Onset 检测").pack(fill=tk.X, padx=16, pady=(12, 4))
+        SectionHeader(f, "声音触发").pack(fill=tk.X, padx=16, pady=(12, 4))
 
-        self.sl_onset_ratio = Slider(f, "Onset 触发比", 1.5, 8.0, self.cfg.onset_ratio,
+        self.sl_onset_ratio = Slider(f, "枪声触发灵敏度（越高越难触发，过滤杂音）", 1.5, 8.0, self.cfg.onset_ratio,
                                      command=lambda v: setattr(self.cfg, 'onset_ratio', v))
         self.sl_onset_ratio.pack(fill=tk.X, padx=16, pady=4)
 
-        self.sl_min_energy = Slider(f, "最小能量地板", 0.0002, 0.005, self.cfg.min_energy_floor,
+        self.sl_min_energy = Slider(f, "最低音量门槛（太低会捡垃圾声音）", 0.0002, 0.005, self.cfg.min_energy_floor,
                                     command=lambda v: setattr(self.cfg, 'min_energy_floor', v))
         self.sl_min_energy.pack(fill=tk.X, padx=16, pady=4)
 
         SectionHeader(f, "枪声/脚步分类").pack(fill=tk.X, padx=16, pady=(12, 4))
 
-        self.sl_gunshot_str = Slider(f, "枪声强度阈值", 0.05, 0.50, self.cfg.gunshot_strength,
+        self.sl_gunshot_str = Slider(f, "枪声识别门槛（越高越只认大枪声）", 0.05, 0.50, self.cfg.gunshot_strength,
                                      command=lambda v: setattr(self.cfg, 'gunshot_strength', v))
         self.sl_gunshot_str.pack(fill=tk.X, padx=16, pady=4)
 
-        self.sl_gunshot_back = Slider(f, "背后枪声衰减系数", 0.3, 1.0, self.cfg.gunshot_strength_back,
+        self.sl_gunshot_back = Slider(f, "背后枪声衰减（越小，背后的枪也越容易识别）", 0.3, 1.0, self.cfg.gunshot_strength_back,
                                       command=lambda v: setattr(self.cfg, 'gunshot_strength_back', v))
         self.sl_gunshot_back.pack(fill=tk.X, padx=16, pady=4)
 
-        SectionHeader(f, "前后判定 (HRTF)").pack(fill=tk.X, padx=16, pady=(12, 4))
+        SectionHeader(f, "前后方向判定").pack(fill=tk.X, padx=16, pady=(12, 4))
 
-        self.sl_back_hf = Slider(f, "背后 HF 阈值", 0.0005, 0.010, self.cfg.back_hf_min,
+        self.sl_back_hf = Slider(f, "前后分辨阈值（越高越容易判为正面）", 0.0005, 0.010, self.cfg.back_hf_min,
                                  command=lambda v: setattr(self.cfg, 'back_hf_min', v))
         self.sl_back_hf.pack(fill=tk.X, padx=16, pady=4)
 
         SectionHeader(f, "方位校准").pack(fill=tk.X, padx=16, pady=(12, 4))
 
-        self.sl_pan_gain = Slider(f, "Pan 增益", 0.5, 1.5, self.cfg.pan_gain,
+        self.sl_pan_gain = Slider(f, "左右幅度放大（箭头偏左/右不够就调大）", 0.5, 1.5, self.cfg.pan_gain,
                                   command=lambda v: setattr(self.cfg, 'pan_gain', v))
         self.sl_pan_gain.pack(fill=tk.X, padx=16, pady=4)
 
-        self.sl_pan_offset = Slider(f, "Pan 偏移 (°)", -20, 20, self.cfg.pan_offset_deg,
+        self.sl_pan_offset = Slider(f, "整体方向偏移（箭头偏一边就调这个归零）", -20, 20, self.cfg.pan_offset_deg,
                                     command=lambda v: setattr(self.cfg, 'pan_offset_deg', v))
         self.sl_pan_offset.pack(fill=tk.X, padx=16, pady=4)
 
-        self.sl_smooth_alpha = Slider(f, "方位平滑 (EMA)", 0.1, 0.9, self.cfg.smoothing_alpha,
+        self.sl_smooth_alpha = Slider(f, "箭头平滑度（越高越稳但跟得慢）", 0.1, 0.9, self.cfg.smoothing_alpha,
                                       command=lambda v: setattr(self.cfg, 'smoothing_alpha', v))
         self.sl_smooth_alpha.pack(fill=tk.X, padx=16, pady=4)
 
@@ -310,39 +310,39 @@ class ControlPanel:
 
         SectionHeader(f, "目标选择").pack(fill=tk.X, padx=16, pady=(12, 4))
 
-        self.dd_strategy = Dropdown(f, "策略", ["nearest", "largest", "lowest"],
+        self.dd_strategy = Dropdown(f, "锁定方式（离准星最近 / 框最大 / 位置最低）", ["nearest", "largest", "lowest"],
                                     default="nearest")
         self.dd_strategy.pack(fill=tk.X, padx=16, pady=4)
 
-        self.sl_aim_ratio = Slider(f, "瞄准点比例 (框顶↓)", 0.15, 0.60, 0.35,
+        self.sl_aim_ratio = Slider(f, "瞄准点高度（0.35≈头胸，0.5≈腰）", 0.15, 0.60, 0.35,
                                    command=None)
         self.sl_aim_ratio.pack(fill=tk.X, padx=16, pady=4)
 
         SectionHeader(f, "灵敏度标定").pack(fill=tk.X, padx=16, pady=(12, 4))
 
-        self.sl_sens_x = Slider(f, "水平灵敏度 (sens_x)", 0.1, 5.0, 1.0,
+        self.sl_sens_x = Slider(f, "水平鼠标速度（转不够快就调大）", 0.1, 5.0, 1.0,
                                 command=None)
         self.sl_sens_x.pack(fill=tk.X, padx=16, pady=4)
 
-        self.sl_sens_y = Slider(f, "垂直灵敏度 (sens_y)", 0.1, 5.0, 1.0,
+        self.sl_sens_y = Slider(f, "垂直鼠标速度（压不住就调大）", 0.1, 5.0, 1.0,
                                 command=None)
         self.sl_sens_y.pack(fill=tk.X, padx=16, pady=4)
 
-        self.sl_scope_zoom = Slider(f, "倍镜缩放", 0.8, 8.0, 1.0,
+        self.sl_scope_zoom = Slider(f, "倍镜放大系数（开镜后目标变小，需要补偿）", 0.8, 8.0, 1.0,
                                     command=None)
         self.sl_scope_zoom.pack(fill=tk.X, padx=16, pady=4)
 
         SectionHeader(f, "运动控制").pack(fill=tk.X, padx=16, pady=(12, 4))
 
-        self.sl_aim_smooth = Slider(f, "平滑 (EMA alpha)", 0.1, 0.95, 0.45,
+        self.sl_aim_smooth = Slider(f, "跟枪平滑度（越高越丝滑但反应慢）", 0.1, 0.95, 0.45,
                                     command=None)
         self.sl_aim_smooth.pack(fill=tk.X, padx=16, pady=4)
 
-        self.sl_deadzone = Slider(f, "死区 (px)", 2, 40, 12, resolution=1,
+        self.sl_deadzone = Slider(f, "准星死区（目标离准星多近内不吸）", 2, 40, 12, resolution=1,
                                   command=None)
         self.sl_deadzone.pack(fill=tk.X, padx=16, pady=4)
 
-        self.sl_max_counts = Slider(f, "最大移动/帧", 10, 150, 60, resolution=1,
+        self.sl_max_counts = Slider(f, "每帧最大移动量（防猛吸过头）", 10, 150, 60, resolution=1,
                                     command=None)
         self.sl_max_counts.pack(fill=tk.X, padx=16, pady=4)
 
@@ -352,38 +352,38 @@ class ControlPanel:
 
         SectionHeader(f, "弹道模式").pack(fill=tk.X, padx=16, pady=(12, 4))
 
-        self.dd_spray = Dropdown(f, "武器弹道", ["none", "m416", "akm", "beryl762"],
+        self.dd_spray = Dropdown(f, "手动选枪（开了自动识别就不用管）", ["none", "m416", "akm", "beryl762"],
                                  default=self.cfg.spray_pattern,
                                  command=lambda v: setattr(self.cfg, 'spray_pattern', v))
         self.dd_spray.pack(fill=tk.X, padx=16, pady=4)
 
-        self.sl_spray_blend = Slider(f, "开环混合比", 0.0, 1.0, self.cfg.spray_blend,
+        self.sl_spray_blend = Slider(f, "弹道曲线权重（0=纯看漂移，1=纯按预设拉）", 0.0, 1.0, self.cfg.spray_blend,
                                      command=lambda v: setattr(self.cfg, 'spray_blend', v))
         self.sl_spray_blend.pack(fill=tk.X, padx=16, pady=4)
 
         SectionHeader(f, "开火检测").pack(fill=tk.X, padx=16, pady=(12, 4))
 
-        self.dd_trigger = Dropdown(f, "扳机按键", ["无 (仅音频+像素)", "左键", "右键"],
+        self.dd_trigger = Dropdown(f, "扳机按键（读鼠标键判断你在开枪）", ["无 (仅音频+像素)", "左键", "右键"],
                                    default="无 (仅音频+像素)")
         self.dd_trigger.pack(fill=tk.X, padx=16, pady=4)
 
-        self.chk_audio_ch = CheckRow(f, "音频通道（枪声环）", default=True)
+        self.chk_audio_ch = CheckRow(f, "通过枪声判断开火（听到枪响就算在打）", default=True)
         self.chk_audio_ch.pack(fill=tk.X, padx=16, pady=2)
 
-        self.chk_pixel_ch = CheckRow(f, "像素跳变通道", default=True)
+        self.chk_pixel_ch = CheckRow(f, "通过画面亮度跳变判断开火（兜底方案）", default=True)
         self.chk_pixel_ch.pack(fill=tk.X, padx=16, pady=2)
 
         SectionHeader(f, "武器自动识别").pack(fill=tk.X, padx=16, pady=(12, 4))
 
-        self.chk_weapon_detect = CheckRow(f, "启用武器自动检测", default=True,
+        self.chk_weapon_detect = CheckRow(f, "切枪时自动换弹道曲线（推荐开）", default=True,
                                           command=lambda v: None)
         self.chk_weapon_detect.pack(fill=tk.X, padx=16, pady=2)
 
-        self.dd_wd_hud_region = Dropdown(f, "HUD 弹药区域", ["默认 (右下)", "自定义"],
+        self.dd_wd_hud_region = Dropdown(f, "弹药数字读取位置", ["默认 (右下角)", "自定义"],
                                          default="默认 (右下)")
         self.dd_wd_hud_region.pack(fill=tk.X, padx=16, pady=4)
 
-        self.sl_wd_tolerance = Slider(f, "射速匹配容差 (s)", 0.010, 0.060, 0.025,
+        self.sl_wd_tolerance = Slider(f, "射速匹配容差（越小越严格，识别更准）", 0.010, 0.060, 0.025,
                                       command=None)
         self.sl_wd_tolerance.pack(fill=tk.X, padx=16, pady=4)
 
@@ -684,9 +684,9 @@ class ControlPanel:
 def launch_gui(cfg: Config | None = None):
     """Launch the control panel. Can be called from pipeline --gui."""
     panel = ControlPanel(cfg)
+    panel.run()
     return panel
 
 
 if __name__ == "__main__":
-    panel = ControlPanel()
-    panel.run()
+    launch_gui()
