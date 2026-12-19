@@ -22,10 +22,10 @@ import numpy as np
 # Add src to path when running from project root
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
-from pubg_esp.config import Config
-from pubg_esp.detector import PlayerDetector
-from pubg_esp.aim import AimConfig, AimController
-from pubg_esp.overlay import draw_frame
+from aipubg.config import Config
+from aipubg.detector import PlayerDetector
+from aipubg.aim import AimConfig, AimController
+from aipubg.overlay import draw_frame
 
 
 def draw_aim_line(img: np.ndarray, aim: AimController, w: int, h: int) -> None:

@@ -37,7 +37,7 @@ jobs:
       - name: Build EXE with PyInstaller
         run: |
           pyinstaller --onefile `
-            --name "PubG-ESP" `
+            --name "AIPUBG" `
             --console `
             --noconfirm `
             --add-data="yolo26n.pt;." `
@@ -54,12 +54,12 @@ jobs:
             --hidden-import=tkinter `
             --collect-all ultralytics `
             --collect-submodules torch `
-            src/pubg_esp/__main__.py
+            src/aipubg/__main__.py
 
       - name: Upload to Release
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/PubG-ESP.exe
+          files: dist/AIPUBG.exe
           tag_name: ${{ github.ref_name }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

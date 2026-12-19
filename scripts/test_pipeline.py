@@ -21,7 +21,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 
-from pubg_esp.pipeline import FiringDetector, TriggerKeyState  # noqa: E402
+from aipubg.pipeline import FiringDetector, TriggerKeyState  # noqa: E402
 
 
 def make_frame(brightness: float) -> np.ndarray:
@@ -96,7 +96,7 @@ def test_headless_image() -> None:
     if out.exists():
         out.unlink()
     r = subprocess.run(
-        [sys.executable, "-m", "pubg_esp.pipeline",
+        [sys.executable, "-m", "aipubg.pipeline",
          "--source", "image", "--image", str(ROOT / "scripts/bus.jpg"),
          "--aim", "--recoil", "--headless", "--save", str(out)],
         capture_output=True, text=True, cwd=ROOT,
@@ -117,7 +117,7 @@ def test_headless_video() -> None:
     video = ROOT / "assets" / "sample_person_shots.mp4"
     assert video.exists(), f"missing {video}"
     r = subprocess.run(
-        [sys.executable, "-m", "pubg_esp.pipeline",
+        [sys.executable, "-m", "aipubg.pipeline",
          "--source", "video", "--video", str(video),
          "--audio", "--recoil", "--spray", "m416", "--spray-blend", "0.5",
          "--headless"],

@@ -21,8 +21,8 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import dataclasses  # noqa: E402
 
 import test_scenarios as ts  # noqa: E402
-from pubg_esp.audio_bearing import AudioBearingAnalyzer  # noqa: E402
-from pubg_esp.config import Config  # noqa: E402
+from aipubg.audio_bearing import AudioBearingAnalyzer  # noqa: E402
+from aipubg.config import Config  # noqa: E402
 
 
 def dump(group: str, cfg: Config) -> None:

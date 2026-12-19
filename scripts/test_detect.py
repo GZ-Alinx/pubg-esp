@@ -13,9 +13,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import cv2
 import numpy as np
 
-from pubg_esp.config import Config
-from pubg_esp.detector import PlayerDetector
-from pubg_esp.overlay import draw_frame
+from aipubg.config import Config
+from aipubg.detector import PlayerDetector
+from aipubg.overlay import draw_frame
 
 ASSETS = [
     "https://ultralytics.com/images/bus.jpg",

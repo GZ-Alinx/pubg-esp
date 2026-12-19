@@ -1,6 +1,6 @@
-"""Tkinter GUI control panel for pubg-esp.
+"""Tkinter GUI control panel for aipubg.
 
-Launches with `pubg-esp --gui` or `python -m pubg_esp.gui`.
+Launches with `aipubg --gui` or `python -m aipubg.gui`.
 
 Features:
   * Four tabs: Detection, Audio Bearing, Aim Assist, Recoil/Spray + Weapon Detect

@@ -35,11 +35,11 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from pubg_esp.audio_bearing import AudioBearingAnalyzer, SoundEventRing  # noqa: E402
-from pubg_esp.capture.video import VideoSource, decode_audio, find_ffmpeg  # noqa: E402
-from pubg_esp.config import Config  # noqa: E402
-from pubg_esp.detector import PlayerDetector  # noqa: E402
-from pubg_esp.overlay import draw_frame  # noqa: E402
+from aipubg.audio_bearing import AudioBearingAnalyzer, SoundEventRing  # noqa: E402
+from aipubg.capture.video import VideoSource, decode_audio, find_ffmpeg  # noqa: E402
+from aipubg.config import Config  # noqa: E402
+from aipubg.detector import PlayerDetector  # noqa: E402
+from aipubg.overlay import draw_frame  # noqa: E402
 
 
 # ------------------------------------------------------------- gunshot synth ---

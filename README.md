@@ -25,11 +25,11 @@ PUBG 视觉辅助工具：**AI 人物识别 + 声音方位箭头 + 压枪补偿 
 
 ## 🚀 下载即用（推荐）
 
-从 [Releases](https://github.com/GZ-Alinx/pubg-esp/releases) 页面下载 `PubG-ESP.exe`。
+从 [Releases](https://github.com/GZ-Alinx/aipubg/releases) 页面下载 `AIPUBG.exe`。
 
 ### 使用步骤
 
-1. **下载** `PubG-ESP.exe`，放到任意文件夹
+1. **下载** `AIPUBG.exe`，放到任意文件夹
 2. **双击运行**——首次启动会解压临时文件，等 10～20 秒
 3. GUI 控制面板打开后，四个 tab 分别调参数：
    - **检测识别**：模型、灵敏度、显示样式（方框/骨骼/隐藏）
@@ -44,9 +44,9 @@ PUBG 视觉辅助工具：**AI 人物识别 + 声音方位箭头 + 压枪补偿 
 exe 也支持命令行参数：
 
 ```cmd
-PubG-ESP.exe --source screen --audio --aim --recoil --overlay
-PubG-ESP.exe --source screen --preview          # 带预览窗口调试
-PubG-ESP.exe --trigger-key left --spray m416    # 指定扳机键+枪型
+AIPUBG.exe --source screen --audio --aim --recoil --overlay
+AIPUBG.exe --source screen --preview          # 带预览窗口调试
+AIPUBG.exe --trigger-key left --spray m416    # 指定扳机键+枪型
 ```
 
 ---
@@ -57,8 +57,8 @@ PubG-ESP.exe --trigger-key left --spray m416    # 指定扳机键+枪型
 
 ```bash
 # Python 3.11+ (推荐用 uv)
-git clone https://github.com/GZ-Alinx/pubg-esp.git
-cd pubg-esp
+git clone https://github.com/GZ-Alinx/aipubg.git
+cd aipubg
 
 # 创建虚拟环境 + 安装依赖
 uv venv --python 3.11 && uv sync
@@ -93,13 +93,13 @@ python scripts/test_pipeline.py    # 完整管线 headless 测试
 
 ```bash
 # GUI 模式
-pubg-esp --gui
+aipubg --gui
 
 # 命令行全功能
-pubg-esp --source screen --audio --aim --recoil --overlay
+aipubg --source screen --audio --aim --recoil --overlay
 
 # 离线视频回放
-pubg-esp --source video --video clip.mp4 --audio --preview
+aipubg --source video --video clip.mp4 --audio --preview
 ```
 
 ---
@@ -127,7 +127,7 @@ pip install -e .
 python build_windows.py
 ```
 
-输出在 `dist/PubG-ESP.exe`（约 1.5～2GB，包含模型和所有依赖）。
+输出在 `dist/AIPUBG.exe`（约 1.5～2GB，包含模型和所有依赖）。
 
 ---
 
@@ -174,7 +174,7 @@ PUBG 设置 → 显示 → **无边框窗口**。独占全屏会盖住 overlay �
 ## 📁 项目结构
 
 ```
-src/pubg_esp/
+src/aipubg/
 ├── __main__.py        # exe 入口（frozen 时启动 GUI）
 ├── config.py          # 全部可调参数 dataclass
 ├── detector.py        # YOLO26 封装 + 质心追踪
@@ -222,4 +222,4 @@ build_windows.py       # PyInstaller 打包脚本
 
 ## License
 
-Private — GZ-Alinx/pubg-esp
+Private — GZ-Alinx/aipubg

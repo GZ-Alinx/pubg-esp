@@ -236,7 +236,7 @@ def draw_frame(frame: np.ndarray, dets: Iterable[Detection],
 class PreviewWindow:
     """Simple cv2.imshow preview (dev on macOS / quick check)."""
 
-    def __init__(self, title: str = "pubg-esp"):
+    def __init__(self, title: str = "aipubg"):
         self.title = title
 
     def show(self, frame_bgr: np.ndarray) -> bool:
@@ -374,7 +374,7 @@ class _TkOverlayWindow:
 
         self._is_macos = False
         self._tk = tk.Tk()
-        self._tk.title("pubg-esp-overlay")
+        self._tk.title("aipubg-overlay")
         self._tk.overrideredirect(True)
         self._tk.attributes("-topmost", True)
         if geometry:

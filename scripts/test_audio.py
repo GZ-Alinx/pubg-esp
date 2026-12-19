@@ -14,8 +14,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 import numpy as np
 
-from pubg_esp.audio_bearing import AudioBearingAnalyzer, SoundEventRing, SoundEvent
-from pubg_esp.config import Config
+from aipubg.audio_bearing import AudioBearingAnalyzer, SoundEventRing, SoundEvent
+from aipubg.config import Config
 
 
 def tone(n: int, sr: int = 48000, freq: float = 440.0) -> np.ndarray:

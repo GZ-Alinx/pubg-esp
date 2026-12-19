@@ -4,7 +4,7 @@ Usage (on a Windows machine with Python 3.11+):
     pip install pyinstaller
     python build_windows.py
 
-Output: dist/PubG-ESP.exe  (~1.5 GB, includes torch + model)
+Output: dist/AIPUBG.exe  (~1.5 GB, includes torch + model)
 """
 
 import os
@@ -58,24 +58,24 @@ def main():
     data_args = " ".join(f'--add-data="{d}"' for d in datas)
 
     cmd = f"""pyinstaller --onefile \
-        --name "PubG-ESP" \
+        --name "AIPUBG" \
         --console \
         --noconfirm \
         {data_args} \
         {" ".join(f'--hidden-import={m}' for m in hidden_imports)} \
         --collect-all ultralytics \
         --collect-submodules torch \
-        src/pubg_esp/gui.py"""
+        src/aipubg/gui.py"""
 
     print("=" * 60)
-    print("Building PubG-ESP.exe (onefile)...")
+    print("Building AIPUBG.exe (onefile)...")
     print("=" * 60)
     print(cmd)
     print()
 
     result = subprocess.run(
         ["pyinstaller", "--onefile",
-         "--name", "PubG-ESP",
+         "--name", "AIPUBG",
          "--console",
          "--noconfirm",
          f"--add-data={models_dir / 'yolo26n.pt'};.",
@@ -83,7 +83,7 @@ def main():
          *[f"--hidden-import={m}" for m in hidden_imports],
          "--collect-all", "ultralytics",
          "--collect-submodules", "torch",
-         "src/pubg_esp/gui.py"],
+         "src/aipubg/gui.py"],
         cwd=ROOT,
     )
 
@@ -91,7 +91,7 @@ def main():
     shutil.rmtree(models_dir, ignore_errors=True)
 
     if result.returncode == 0:
-        exe = ROOT / "dist" / "PubG-ESP.exe"
+        exe = ROOT / "dist" / "AIPUBG.exe"
         size_mb = exe.stat().st_size / (1024 * 1024) if exe.exists() else 0
         print(f"\n✓ Build success: {exe}")
         print(f"  Size: {size_mb:.0f} MB")

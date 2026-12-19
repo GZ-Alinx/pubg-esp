@@ -1,5 +1,5 @@
 [project]
-name = "pubg-esp"
+name = "aipubg"
 version = "0.1.0"
 description = "PUBG vision ESP: YOLO person detection, sound bearing, aim assist, recoil compensation, weapon auto-detect + GUI control panel"
 requires-python = ">=3.11"
@@ -19,12 +19,12 @@ macos = [
 ]
 
 [project.scripts]
-pubg-esp = "pubg_esp.pipeline:main"
-pubg-esp-gui = "pubg_esp.gui:launch_gui"
+aipubg = "aipubg.pipeline:main"
+aipubg-gui = "aipubg.gui:launch_gui"
 
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/pubg_esp"]
+packages = ["src/aipubg"]

@@ -1,11 +1,11 @@
 """Main loop: capture -> YOLO detect -> sound bearing / aim / recoil -> overlay.
 
 Usage examples:
-  pubg-esp --source image --image shot.jpg --preview        # offline test
-  pubg-esp --source video --video clip.mp4 --audio          # offline replay + audio
-  pubg-esp --source screen --audio                          # live on Windows
-  pubg-esp --source screen --aim --recoil                   # + aim assist
-  pubg-esp --source screen --overlay                        # transparent topmost win
+  aipubg --source image --image shot.jpg --preview        # offline test
+  aipubg --source video --video clip.mp4 --audio          # offline replay + audio
+  aipubg --source screen --audio                          # live on Windows
+  aipubg --source screen --aim --recoil                   # + aim assist
+  aipubg --source screen --overlay                        # transparent topmost win
 
 Data flow per tick:
   frame -> detector (every N frames) -> dets
@@ -336,7 +336,7 @@ def run(cfg: Config, args: argparse.Namespace, status_callback=None) -> None:
 
 
 def main(argv: list[str] | None = None) -> None:
-    p = argparse.ArgumentParser(prog="pubg-esp", description="PUBG vision ESP")
+    p = argparse.ArgumentParser(prog="aipubg", description="PUBG vision ESP")
     p.add_argument("--source", choices=["screen", "image", "video"], default="screen")
     p.add_argument("--image", help="image path when --source image")
     p.add_argument("--video", help="video path when --source video (offline replay)")
@@ -395,7 +395,7 @@ def main(argv: list[str] | None = None) -> None:
 
 
 def launch_gui(cfg=None):
-    """Launch the tkinter GUI control panel (entry point for `pubg-esp --gui`)."""
+    """Launch the tkinter GUI control panel (entry point for `aipubg --gui`)."""
     from .gui import ControlPanel
     panel = ControlPanel(cfg)
     return panel

@@ -5,8 +5,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from pubg_esp.aim import AimConfig, AimController
-from pubg_esp.detector import Detection
+from aipubg.aim import AimConfig, AimController
+from aipubg.detector import Detection
 
 
 def det(x1, y1, x2, y2, tid=None) -> Detection:

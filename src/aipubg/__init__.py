@@ -1,4 +1,4 @@
-"""pubg-esp: YOLO vision ESP + stereo sound bearing overlay for PUBG."""
+"""aipubg: YOLO vision ESP + stereo sound bearing overlay for PUBG."""
 
 __version__ = "0.3.0"
 

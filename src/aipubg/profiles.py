@@ -1,7 +1,7 @@
 """Configuration profile persistence (JSON save/load).
 
 Profiles capture the full Config + AimConfig + CLI args needed to reproduce a
-run. Stored in ~/.config/pubg-esp/profiles/ by default, or any user-chosen path.
+run. Stored in ~/.config/aipubg/profiles/ by default, or any user-chosen path.
 
 Usage:
     from .profiles import ProfileManager
@@ -23,7 +23,7 @@ from .config import Config
 
 def _default_profile_dir() -> Path:
     base = os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config"))
-    return Path(base) / "pubg-esp" / "profiles"
+    return Path(base) / "aipubg" / "profiles"
 
 
 class ProfileManager:

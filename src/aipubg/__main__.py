@@ -13,10 +13,10 @@ def _is_frozen() -> bool:
 
 if _is_frozen():
     # PyInstaller exe: launch GUI control panel
-    from pubg_esp.gui import ControlPanel
+    from aipubg.gui import ControlPanel
     cp = ControlPanel()
     cp.run()
 else:
     # Normal module execution
-    from pubg_esp.pipeline import main
+    from aipubg.pipeline import main
     main()
