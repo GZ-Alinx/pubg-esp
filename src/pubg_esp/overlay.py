@@ -109,15 +109,17 @@ def draw_bearing_arrows(img: np.ndarray, events: Sequence[SoundEvent],
 
 
 def draw_skeleton(img: np.ndarray, d: Detection, cfg: Config) -> None:
-    """Human skeleton ESP — proportional keypoints from detection box.
+    """Human skeleton ESP — adaptive keypoints from detection box.
 
-    Keypoints (fractions of box height/width):
-      head(0.12h), neck(0.18h), L/R shoulder(0.22h ±0.15w),
-      L/R elbow(0.40h ±0.22w), L/R hand(0.55h ±0.28w),
-      hip(0.55h center), L/R knee(0.75h ±0.10w), L/R foot(0.95h ±0.12w)
+    Adapts to partial-body detections (e.g. upper body only when legs are
+    cut off by frame edge or occlusion). Uses the box aspect ratio and a
+    heuristic on how much of the full body is likely visible:
 
-    Bones: head→neck, neck→shoulders, shoulders→elbows→hands,
-           neck→hip (spine), hip→knees→feet.
+      * Full body (tall/narrow box, h/w > 2.0): draw all joints head→feet
+      * Upper body only (wider/shorter box): stop at hip level, skip knees/feet
+      * Very short box (head+torso only): stop at chest, skip hands too
+
+    Keypoint fractions are relative to the detection box, not the screen.
     """
     x1, y1, x2, y2 = d.x1, d.y1, d.x2, d.y2
     w, h = x2 - x1, y2 - y1
@@ -125,11 +127,29 @@ def draw_skeleton(img: np.ndarray, d: Detection, cfg: Config) -> None:
     col = cfg.skeleton_color
     t = max(1, cfg.outline_thickness - 1)
 
+    # --- Determine body coverage from aspect ratio + frame bounds ---
+    # A full standing person in a tight box has h/w ≈ 2.5–4.0
+    # Upper-body-only detection: h/w ≈ 1.0–1.8 (wider relative to height)
+    # Also check if the box bottom is near/past the frame edge — if so, feet
+    # are likely cut off even though the aspect ratio suggests full body.
+    aspect = h / max(w, 1)
+    img_h = img.shape[0]
+
+    # If box extends to within 5% of frame bottom, legs may be clipped
+    near_bottom = y2 >= img_h * 0.95
+
+    if aspect >= 2.2 and not near_bottom:
+        coverage = "full"       # head to feet visible
+    elif aspect >= 1.3 or (aspect >= 2.2 and near_bottom):
+        coverage = "upper"      # head to hip, no legs below
+    else:
+        coverage = "torso"      # very short box — head + chest only
+
     def pt(fy: float, fx_off: float = 0.0) -> tuple[int, int]:
         """Point at fraction fy of height, offset by fx_off * width from center."""
         return (int(cx + fx_off * w), int(y1 + fy * h))
 
-    # --- keypoints ---
+    # --- Keypoints (always computed; we just skip drawing some) ---
     head   = pt(0.12)
     neck   = pt(0.18)
     l_sh   = pt(0.22, -0.15)
@@ -138,29 +158,40 @@ def draw_skeleton(img: np.ndarray, d: Detection, cfg: Config) -> None:
     r_elb  = pt(0.40,  0.22)
     l_hand = pt(0.55, -0.28)
     r_hand = pt(0.55,  0.28)
-    hip    = pt(0.55)
-    l_knee = pt(0.75, -0.10)
-    r_knee = pt(0.75,  0.10)
+    hip    = pt(0.60)           # slightly lower for better proportions
+    l_knee = pt(0.78, -0.10)
+    r_knee = pt(0.78,  0.10)
     l_foot = pt(0.95, -0.12)
     r_foot = pt(0.95,  0.12)
 
-    # --- bones (lines) ---
-    bones = [
-        (head, neck),           # head → neck
-        (neck, l_sh), (neck, r_sh),   # neck → shoulders
-        (l_sh, l_elb), (r_sh, r_elb),  # shoulder → elbow
-        (l_elb, l_hand), (r_elb, r_hand),  # elbow → hand
-        (neck, hip),            # spine
-        (hip, l_knee), (hip, r_knee),   # hip → knee
-        (l_knee, l_foot), (r_knee, r_foot),  # knee → foot
+    # --- Bones: build list based on coverage level ---
+    bones: list[tuple[tuple[int,int], tuple[int,int]]] = [
+        (head, neck),                    # head → neck
+        (neck, l_sh), (neck, r_sh),      # neck → shoulders
+        (l_sh, l_elb), (r_sh, r_elb),    # shoulder → elbow
     ]
 
+    joints: list[tuple[int,int]] = [head, neck, l_sh, r_sh, l_elb, r_elb]
+
+    if coverage in ("full", "upper"):
+        bones += [
+            (l_elb, l_hand), (r_elb, r_hand),  # elbow → hand
+            (neck, hip),                         # spine
+        ]
+        joints += [l_hand, r_hand, hip]
+
+    if coverage == "full":
+        bones += [
+            (hip, l_knee), (hip, r_knee),       # hip → knee
+            (l_knee, l_foot), (r_knee, r_foot),  # knee → foot
+        ]
+        joints += [l_knee, r_knee, l_foot, r_foot]
+
+    # --- Draw bones ---
     for a, b in bones:
         cv2.line(img, a, b, col, t, cv2.LINE_AA)
 
-    # --- joint dots (small circles at each keypoint) ---
-    joints = [head, neck, l_sh, r_sh, l_elb, r_elb,
-              l_hand, r_hand, hip, l_knee, r_knee, l_foot, r_foot]
+    # --- Draw joint dots ---
     for jx, jy in joints:
         cv2.circle(img, (jx, jy), max(2, t + 1), col, -1)
 
