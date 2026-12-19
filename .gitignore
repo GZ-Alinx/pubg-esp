@@ -2,6 +2,7 @@
 __pycache__/
 *.pyc
 *.pt
+!yolo26n.pt
 scripts/bus.jpg
 scripts/detect_out.jpg
 out.jpg

@@ -1,0 +1,62 @@
+name: Build Windows EXE
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:  # manual trigger from Actions tab
+
+jobs:
+  build:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          pip install --upgrade pip
+          pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+          pip install ultralytics opencv-python mss numpy sounddevice pillow pyinstaller dxcam
+          pip install -e .
+
+      - name: Download model weights
+        run: |
+          python -c "from ultralytics import YOLO; YOLO('yolo26n.pt')" || true
+          # yolo26n.pt should already be in repo or auto-downloaded by ultralytics
+
+      - name: Build EXE with PyInstaller
+        run: |
+          pyinstaller --onefile `
+            --name "PubG-ESP" `
+            --console `
+            --noconfirm `
+            --add-data="yolo26n.pt;." `
+            --hidden-import=ultralytics `
+            --hidden-import=ultralytics.nn.tasks `
+            --hidden-import=torch `
+            --hidden-import=torchvision `
+            --hidden-import=cv2 `
+            --hidden-import=numpy `
+            --hidden-import=mss `
+            --hidden-import=dxcam `
+            --hidden-import=sounddevice `
+            --hidden-import=PIL `
+            --hidden-import=tkinter `
+            --collect-all ultralytics `
+            --collect-submodules torch `
+            src/pubg_esp/__main__.py
+
+      - name: Upload to Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/PubG-ESP.exe
+          tag_name: ${{ github.ref_name }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
