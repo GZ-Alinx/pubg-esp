@@ -36,6 +36,7 @@ from .config import Config
 from .detector import PlayerDetector
 from .overlay import PreviewWindow, draw_frame, make_overlay_frame
 from .recoil import RecoilCompensator
+from .weapon_detect import WeaponDetectConfig, WeaponDetector
 
 
 def build_cfg(args: argparse.Namespace) -> Config:
@@ -146,7 +147,12 @@ class FiringDetector:
         return bool(jump > threshold)
 
 
-def run(cfg: Config, args: argparse.Namespace) -> None:
+def run(cfg: Config, args: argparse.Namespace, status_callback=None) -> None:
+    """Main pipeline loop.
+
+    status_callback: optional callable(status_dict) invoked every ~2s with keys:
+        fps, targets, sounds, firing, weapon — for GUI live display.
+    """
     src = get_source(args.source, image_path=args.image, monitor=args.monitor,
                      video_path=getattr(args, "video", None))
 
@@ -214,6 +220,12 @@ def run(cfg: Config, args: argparse.Namespace) -> None:
               f"(spray={cfg.spray_pattern} blend={cfg.spray_blend} "
               f"firing={'|'.join(chans)})")
 
+    # weapon auto-detect (v0.3)
+    wd: WeaponDetector | None = None
+    if getattr(args, "weapon_detect", True):
+        wd = WeaponDetector(WeaponDetectConfig())
+        print("[weapon]  auto-detect on")
+
     overlay_win = None
     if args.overlay:
         from .overlay import OverlayWindow
@@ -251,11 +263,29 @@ def run(cfg: Config, args: argparse.Namespace) -> None:
 
             # recoil: center drift while firing; pull injected via SendInput
             pull = 0.0
+            firing_now = False
             if recoil is not None and firing_det is not None:
-                firing = firing_det.update(frame)
-                pull = recoil.update(frame, firing)
+                firing_now = firing_det.update(frame)
+                pull = recoil.update(frame, firing_now)
                 if pull > 0 and injector is not None and args.recoil_inject:
                     injector.move(0, pull)
+
+            # weapon auto-detect (v0.3): feed shots + drift, classify per tick
+            current_weapon: str | None = None
+            if wd is not None:
+                if firing_now:
+                    wd.on_shot(t0)
+                detected = wd.detect(frame)
+                current_weapon = detected or wd.current
+
+                # switch spray pattern when weapon changes
+                if detected and recoil is not None:
+                    from .weapon_detect import get_spray_for_weapon, weapon_needs_spray
+                    if weapon_needs_spray(detected):
+                        pattern_key = detected  # already mapped by WeaponDetector
+                        if recoil.spray_pattern_key != pattern_key:
+                            recoil.set_spray(pattern_key)
+                            print(f"[weapon]  switched to {detected} -> spray={pattern_key}")
 
             out = draw_frame(frame, dets, events, cfg)
             if aim is not None and aim.st.target_tid is not None:
@@ -264,8 +294,20 @@ def run(cfg: Config, args: argparse.Namespace) -> None:
 
             fps_n += 1
             if time.time() - fps_t0 >= 2.0:
-                print(f"[fps]     {fps_n / (time.time() - fps_t0):.1f}  "
+                cur_fps = fps_n / (time.time() - fps_t0)
+                print(f"[fps]     {cur_fps:.1f}  "
                       f"targets={len(dets)} sounds={len(events)}")
+                if status_callback is not None:
+                    try:
+                        status_callback({
+                            "fps": round(cur_fps, 1),
+                            "targets": len(dets),
+                            "sounds": len(events),
+                            "firing": firing_now,
+                            "weapon": current_weapon or (wd.current_name if wd else None),
+                        })
+                    except Exception:
+                        pass
                 fps_t0, fps_n = time.time(), 0
 
             if args.headless and not args.preview:
@@ -324,19 +366,39 @@ def main(argv: list[str] | None = None) -> None:
                    help="open-loop per-weapon pull curve")
     p.add_argument("--spray-blend", type=float, default=0.5,
                    help="weight of the open-loop curve (0..1)")
+    # weapon detect
+    p.add_argument("--no-weapon-detect", action="store_true",
+                   help="disable automatic weapon identification")
     # output
     p.add_argument("--preview", action="store_true", help="cv2 preview window")
     p.add_argument("--overlay", action="store_true", help="transparent topmost overlay (Windows)")
     p.add_argument("--headless", action="store_true", help="detect once, save image")
     p.add_argument("--save", default=None)
+    # GUI
+    p.add_argument("--gui", action="store_true", help="launch tkinter control panel")
     args = p.parse_args(argv)
+
+    if not getattr(args, "no_weapon_detect", False):
+        args.weapon_detect = True
+    else:
+        args.weapon_detect = False
 
     if args.source == "image" and not args.image:
         p.error("--source image requires --image PATH")
     if args.source == "video" and not args.video:
         p.error("--source video requires --video PATH")
 
-    run(build_cfg(args), args)
+    if args.gui:
+        launch_gui(cfg=build_cfg(args))
+    else:
+        run(build_cfg(args), args)
+
+
+def launch_gui(cfg=None):
+    """Launch the tkinter GUI control panel (entry point for `pubg-esp --gui`)."""
+    from .gui import ControlPanel
+    panel = ControlPanel(cfg)
+    return panel
 
 
 if __name__ == "__main__":

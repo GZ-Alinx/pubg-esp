@@ -84,9 +84,19 @@ class RecoilCompensator:
         self.ema_alpha = ema_alpha
         self.max_pull = max_pull_per_tick
         self.deadzone = deadzone_px
+        self.spray_pattern_key = spray_pattern
         self.spray = SPRAY_PATTERNS.get(spray_pattern, [])
         self.blend = float(np.clip(spray_blend, 0.0, 1.0)) if self.spray else 0.0
         self.st = RecoilState()
+
+    def set_spray(self, pattern_key: str, blend: float | None = None) -> None:
+        """Switch spray pattern at runtime (e.g. weapon auto-detect changed)."""
+        self.spray_pattern_key = pattern_key
+        self.spray = SPRAY_PATTERNS.get(pattern_key, [])
+        if blend is not None:
+            self.blend = float(np.clip(blend, 0.0, 1.0)) if self.spray else 0.0
+        elif not self.spray:
+            self.blend = 0.0
 
     def _crosshair_y(self, frame_bgr: np.ndarray) -> float | None:
         """Brightness-weighted centroid Y of the center crop.

@@ -1,7 +1,7 @@
 [project]
 name = "pubg-esp"
-version = "0.2.0"
-description = "PUBG vision ESP: YOLO person detection with outline overlay + stereo sound bearing arrows"
+version = "0.3.0"
+description = "PUBG vision ESP: YOLO person detection, sound bearing, aim assist, recoil compensation, weapon auto-detect + GUI control panel"
 requires-python = ">=3.11"
 dependencies = [
     "ultralytics>=8.2",
@@ -14,6 +14,7 @@ dependencies = [
 
 [project.scripts]
 pubg-esp = "pubg_esp.pipeline:main"
+pubg-esp-gui = "pubg_esp.gui:launch_gui"
 
 [build-system]
 requires = ["hatchling"]

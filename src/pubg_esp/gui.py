@@ -1,0 +1,692 @@
+"""Tkinter GUI control panel for pubg-esp.
+
+Launches with `pubg-esp --gui` or `python -m pubg_esp.gui`.
+
+Features:
+  * Four tabs: Detection, Audio Bearing, Aim Assist, Recoil/Spray + Weapon Detect
+  * Real-time status (FPS, targets, sounds) via callback from pipeline thread
+  * Profile save/load (JSON presets)
+  * Start/Stop controls the pipeline in a background daemon thread
+  * All parameters update live — pipeline reads cfg on each tick
+
+Dark theme with warm gold accent, Chinese labels throughout.
+"""
+
+from __future__ import annotations
+
+import json
+import threading
+import time
+import tkinter as tk
+from pathlib import Path
+from tkinter import ttk, filedialog, messagebox
+from typing import Callable
+
+from .config import Config
+from .profiles import ProfileManager, config_to_dict, config_from_dict
+
+
+# --- Theme constants ---------------------------------------------------------
+
+BG_DARK    = "#26221e"
+BG_CARD    = "#2e2a26"
+BG_TAB     = "#342f2a"
+BG_TAB_ACT = "#3a342e"
+ACCENT     = "#ffbe50"
+ACCENT_DIM = "#b48c3c"
+TEXT_W     = "#ebebeb"
+TEXT_G     = "#aaaaaa"
+TEXT_D     = "#787878"
+GREEN      = "#50be64"
+RED        = "#464bd2"
+BORDER     = "#3c3732"
+SLIDER_BG  = "#413c37"
+
+
+# --- Custom styled widgets ---------------------------------------------------
+
+class Slider(tk.Frame):
+    """Labeled slider with value display."""
+
+    def __init__(self, parent, label: str, from_: float, to: float,
+                 default: float, resolution: float = 0.01,
+                 command: Callable | None = None, **kwargs):
+        super().__init__(parent, bg=BG_CARD, **kwargs)
+        self.command = command
+        self.var = tk.DoubleVar(value=default)
+
+        # Label row
+        top = tk.Frame(self, bg=BG_CARD)
+        top.pack(fill=tk.X)
+        tk.Label(top, text=label, font=("STHeiti", 10), fg=TEXT_G,
+                 bg=BG_CARD).pack(side=tk.LEFT)
+        self.val_lbl = tk.Label(top, text=f"{default:.2f}", font=("Menlo", 10),
+                                fg=TEXT_W, bg=BG_CARD, width=6, anchor=tk.E)
+        self.val_lbl.pack(side=tk.RIGHT)
+
+        # Slider
+        style_name = f"Gold.TScale_{id(self)}"
+        s = ttk.Scale(self, from_=from_, to=to, variable=self.var,
+                      command=self._on_move, orient=tk.HORIZONTAL)
+        s.pack(fill=tk.X, pady=(2, 0))
+
+    def _on_move(self, val):
+        v = float(val)
+        self.val_lbl.config(text=f"{v:.2f}")
+        if self.command:
+            self.command(v)
+
+    def get(self) -> float:
+        return self.var.get()
+
+    def set(self, v: float):
+        self.var.set(v)
+        self.val_lbl.config(text=f"{v:.2f}")
+
+
+class Dropdown(tk.Frame):
+    """Labeled dropdown."""
+
+    def __init__(self, parent, label: str, options: list[str],
+                 default: str | None = None, command: Callable | None = None, **kwargs):
+        super().__init__(parent, bg=BG_CARD, **kwargs)
+        self.command = command
+        self.options = options
+
+        top = tk.Frame(self, bg=BG_CARD)
+        top.pack(fill=tk.X)
+        tk.Label(top, text=label, font=("STHeiti", 10), fg=TEXT_G,
+                 bg=BG_CARD).pack(side=tk.LEFT)
+
+        self.var = tk.StringVar(value=default or options[0])
+        self.combo = ttk.Combobox(top, textvariable=self.var, values=options,
+                                  state="readonly", width=14, font=("STHeiti", 10))
+        self.combo.pack(side=tk.RIGHT)
+        if command:
+            self.combo.bind("<<ComboboxSelected>>", lambda e: command(self.get()))
+
+    def get(self) -> str:
+        return self.var.get()
+
+    def set(self, v: str):
+        self.var.set(v)
+
+
+class CheckRow(tk.Frame):
+    """Checkbox with label."""
+
+    def __init__(self, parent, label: str, default: bool = False,
+                 command: Callable | None = None, **kwargs):
+        super().__init__(parent, bg=BG_CARD, **kwargs)
+        self.command = command
+        self.var = tk.BooleanVar(value=default)
+        cb = ttk.Checkbutton(self, text=label, variable=self.var,
+                             command=lambda: command(self.get()) if command else None)
+        cb.pack(anchor=tk.W)
+
+    def get(self) -> bool:
+        return self.var.get()
+
+    def set(self, v: bool):
+        self.var.set(v)
+
+
+class SectionHeader(tk.Frame):
+    """Section title with accent line."""
+
+    def __init__(self, parent, title: str, **kwargs):
+        super().__init__(parent, bg=BG_CARD, **kwargs)
+        tk.Label(self, text=title, font=("STHeiti", 12, "bold"), fg=ACCENT,
+                 bg=BG_CARD).pack(side=tk.LEFT, padx=(0, 12))
+        sep = tk.Frame(self, height=1, bg=BORDER)
+        sep.pack(side=tk.LEFT, fill=tk.X, expand=True, pady=(6, 0))
+
+
+# --- Main GUI window ---------------------------------------------------------
+
+class ControlPanel:
+    """Main control panel window."""
+
+    def __init__(self, cfg: Config | None = None):
+        self.cfg = cfg or Config()
+        self.pm = ProfileManager()
+        self._pipeline_thread: threading.Thread | None = None
+        self._running = False
+        self._status_callback: Callable | None = None
+
+        # Build window
+        self.root = tk.Tk()
+        self.root.title("PUBG-ESP 控制面板")
+        self.root.geometry("960x720")
+        self.root.configure(bg=BG_DARK)
+        self.root.minsize(800, 600)
+
+        self._setup_styles()
+        self._build_ui()
+
+    def _setup_styles(self):
+        style = ttk.Style(self.root)
+        style.theme_use("clam")
+
+        # Notebook (tabs)
+        style.configure("Dark.TNotebook", background=BG_DARK, borderwidth=0)
+        style.configure("Dark.TNotebook.Tab", background=BG_TAB, foreground=TEXT_G,
+                        padding=[14, 8], font=("STHeiti", 11))
+        style.map("Dark.TNotebook.Tab",
+                  background=[("selected", BG_TAB_ACT)],
+                  foreground=[("selected", ACCENT)])
+
+        # Combobox
+        style.configure("TCombobox", fieldbackground=BG_CARD, background=BG_CARD,
+                        foreground=TEXT_W, arrowcolor=TEXT_G)
+
+        # Scale (slider track)
+        style.configure("Horizontal.TScale", background=BG_CARD)
+
+    def _build_ui(self):
+        # --- Title bar ---
+        title_bar = tk.Frame(self.root, bg=BG_DARK, height=40)
+        title_bar.pack(fill=tk.X, padx=16, pady=(8, 0))
+        tk.Label(title_bar, text="●", fg=ACCENT, bg=BG_DARK,
+                 font=("Menlo", 12)).pack(side=tk.LEFT)
+        tk.Label(title_bar, text=" PUBG-ESP ", fg=TEXT_W, bg=BG_DARK,
+                 font=("STHeiti", 15, "bold")).pack(side=tk.LEFT)
+        tk.Label(title_bar, text="控制面板 v0.3", fg=TEXT_D, bg=BG_DARK,
+                 font=("STHeiti", 10)).pack(side=tk.LEFT, padx=(4, 0))
+
+        # --- Main layout: left (tabs) + right (status panel) ---
+        main = tk.Frame(self.root, bg=BG_DARK)
+        main.pack(fill=tk.BOTH, expand=True, padx=12, pady=8)
+
+        left = tk.Frame(main, bg=BG_DARK)
+        left.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+
+        right = tk.Frame(main, bg=BG_CARD, width=240)
+        right.pack(side=tk.RIGHT, fill=tk.Y, padx=(12, 0))
+        right.pack_propagate(False)
+
+        # --- Notebook tabs ---
+        nb = ttk.Notebook(left, style="Dark.TNotebook")
+        nb.pack(fill=tk.BOTH, expand=True)
+
+        self._build_detection_tab(nb)
+        self._build_audio_tab(nb)
+        self._build_aim_tab(nb)
+        self._build_recoil_tab(nb)
+
+        # --- Right panel: status + profiles ---
+        self._build_status_panel(right)
+        self._build_profile_panel(right)
+
+        # --- Bottom bar ---
+        self._build_bottom_bar()
+
+    # === Tab builders ========================================================
+
+    def _build_detection_tab(self, nb):
+        f = tk.Frame(nb, bg=BG_CARD)
+        nb.add(f, text=" 检测识别 ")
+
+        SectionHeader(f, "模型与推理").pack(fill=tk.X, padx=16, pady=(12, 4))
+
+        self.dd_model = Dropdown(f, "模型文件", ["yolo26n.pt", "best.pt", "yolov8n.pt"],
+                                 default=self.cfg.model)
+        self.dd_model.pack(fill=tk.X, padx=16, pady=4)
+
+        self.dd_device = Dropdown(f, "推理设备", ["自动", "mps", "cpu", "0"],
+                                  default="自动")
+        self.dd_device.pack(fill=tk.X, padx=16, pady=4)
+
+        self.sl_conf = Slider(f, "置信度阈值", 0.05, 0.95, self.cfg.conf,
+                              command=lambda v: setattr(self.cfg, 'conf', v))
+        self.sl_conf.pack(fill=tk.X, padx=16, pady=4)
+
+        self.sl_iou = Slider(f, "NMS IoU", 0.20, 0.80, self.cfg.iou,
+                             command=lambda v: setattr(self.cfg, 'iou', v))
+        self.sl_iou.pack(fill=tk.X, padx=16, pady=4)
+
+        self.dd_imgsz = Dropdown(f, "推理尺寸", ["640", "960", "1280"],
+                                 default=str(self.cfg.imgsz),
+                                 command=lambda v: setattr(self.cfg, 'imgsz', int(v)))
+        self.dd_imgsz.pack(fill=tk.X, padx=16, pady=4)
+
+        SectionHeader(f, "帧率控制").pack(fill=tk.X, padx=16, pady=(12, 4))
+
+        self.sl_detect_every = Slider(f, "检测间隔 (每N帧)", 1, 5, float(self.cfg.detect_every_n_frames),
+                                      resolution=1, command=lambda v: setattr(self.cfg, 'detect_every_n_frames', int(v)))
+        self.sl_detect_every.pack(fill=tk.X, padx=16, pady=4)
+
+        self.sl_track_smooth = Slider(f, "框平滑 (EMA)", 0.1, 0.95, self.cfg.track_smoothing,
+                                      command=lambda v: setattr(self.cfg, 'track_smoothing', v))
+        self.sl_track_smooth.pack(fill=tk.X, padx=16, pady=4)
+
+    def _build_audio_tab(self, nb):
+        f = tk.Frame(nb, bg=BG_CARD)
+        nb.add(f, text=" 声音方位 ")
+
+        SectionHeader(f, "Onset 检测").pack(fill=tk.X, padx=16, pady=(12, 4))
+
+        self.sl_onset_ratio = Slider(f, "Onset 触发比", 1.5, 8.0, self.cfg.onset_ratio,
+                                     command=lambda v: setattr(self.cfg, 'onset_ratio', v))
+        self.sl_onset_ratio.pack(fill=tk.X, padx=16, pady=4)
+
+        self.sl_min_energy = Slider(f, "最小能量地板", 0.0002, 0.005, self.cfg.min_energy_floor,
+                                    command=lambda v: setattr(self.cfg, 'min_energy_floor', v))
+        self.sl_min_energy.pack(fill=tk.X, padx=16, pady=4)
+
+        SectionHeader(f, "枪声/脚步分类").pack(fill=tk.X, padx=16, pady=(12, 4))
+
+        self.sl_gunshot_str = Slider(f, "枪声强度阈值", 0.05, 0.50, self.cfg.gunshot_strength,
+                                     command=lambda v: setattr(self.cfg, 'gunshot_strength', v))
+        self.sl_gunshot_str.pack(fill=tk.X, padx=16, pady=4)
+
+        self.sl_gunshot_back = Slider(f, "背后枪声衰减系数", 0.3, 1.0, self.cfg.gunshot_strength_back,
+                                      command=lambda v: setattr(self.cfg, 'gunshot_strength_back', v))
+        self.sl_gunshot_back.pack(fill=tk.X, padx=16, pady=4)
+
+        SectionHeader(f, "前后判定 (HRTF)").pack(fill=tk.X, padx=16, pady=(12, 4))
+
+        self.sl_back_hf = Slider(f, "背后 HF 阈值", 0.0005, 0.010, self.cfg.back_hf_min,
+                                 command=lambda v: setattr(self.cfg, 'back_hf_min', v))
+        self.sl_back_hf.pack(fill=tk.X, padx=16, pady=4)
+
+        SectionHeader(f, "方位校准").pack(fill=tk.X, padx=16, pady=(12, 4))
+
+        self.sl_pan_gain = Slider(f, "Pan 增益", 0.5, 1.5, self.cfg.pan_gain,
+                                  command=lambda v: setattr(self.cfg, 'pan_gain', v))
+        self.sl_pan_gain.pack(fill=tk.X, padx=16, pady=4)
+
+        self.sl_pan_offset = Slider(f, "Pan 偏移 (°)", -20, 20, self.cfg.pan_offset_deg,
+                                    command=lambda v: setattr(self.cfg, 'pan_offset_deg', v))
+        self.sl_pan_offset.pack(fill=tk.X, padx=16, pady=4)
+
+        self.sl_smooth_alpha = Slider(f, "方位平滑 (EMA)", 0.1, 0.9, self.cfg.smoothing_alpha,
+                                      command=lambda v: setattr(self.cfg, 'smoothing_alpha', v))
+        self.sl_smooth_alpha.pack(fill=tk.X, padx=16, pady=4)
+
+    def _build_aim_tab(self, nb):
+        f = tk.Frame(nb, bg=BG_CARD)
+        nb.add(f, text=" 辅助瞄准 ")
+
+        SectionHeader(f, "目标选择").pack(fill=tk.X, padx=16, pady=(12, 4))
+
+        self.dd_strategy = Dropdown(f, "策略", ["nearest", "largest", "lowest"],
+                                    default="nearest")
+        self.dd_strategy.pack(fill=tk.X, padx=16, pady=4)
+
+        self.sl_aim_ratio = Slider(f, "瞄准点比例 (框顶↓)", 0.15, 0.60, 0.35,
+                                   command=None)
+        self.sl_aim_ratio.pack(fill=tk.X, padx=16, pady=4)
+
+        SectionHeader(f, "灵敏度标定").pack(fill=tk.X, padx=16, pady=(12, 4))
+
+        self.sl_sens_x = Slider(f, "水平灵敏度 (sens_x)", 0.1, 5.0, 1.0,
+                                command=None)
+        self.sl_sens_x.pack(fill=tk.X, padx=16, pady=4)
+
+        self.sl_sens_y = Slider(f, "垂直灵敏度 (sens_y)", 0.1, 5.0, 1.0,
+                                command=None)
+        self.sl_sens_y.pack(fill=tk.X, padx=16, pady=4)
+
+        self.sl_scope_zoom = Slider(f, "倍镜缩放", 0.8, 8.0, 1.0,
+                                    command=None)
+        self.sl_scope_zoom.pack(fill=tk.X, padx=16, pady=4)
+
+        SectionHeader(f, "运动控制").pack(fill=tk.X, padx=16, pady=(12, 4))
+
+        self.sl_aim_smooth = Slider(f, "平滑 (EMA alpha)", 0.1, 0.95, 0.45,
+                                    command=None)
+        self.sl_aim_smooth.pack(fill=tk.X, padx=16, pady=4)
+
+        self.sl_deadzone = Slider(f, "死区 (px)", 2, 40, 12, resolution=1,
+                                  command=None)
+        self.sl_deadzone.pack(fill=tk.X, padx=16, pady=4)
+
+        self.sl_max_counts = Slider(f, "最大移动/帧", 10, 150, 60, resolution=1,
+                                    command=None)
+        self.sl_max_counts.pack(fill=tk.X, padx=16, pady=4)
+
+    def _build_recoil_tab(self, nb):
+        f = tk.Frame(nb, bg=BG_CARD)
+        nb.add(f, text=" 压枪/弹道 ")
+
+        SectionHeader(f, "弹道模式").pack(fill=tk.X, padx=16, pady=(12, 4))
+
+        self.dd_spray = Dropdown(f, "武器弹道", ["none", "m416", "akm", "beryl762"],
+                                 default=self.cfg.spray_pattern,
+                                 command=lambda v: setattr(self.cfg, 'spray_pattern', v))
+        self.dd_spray.pack(fill=tk.X, padx=16, pady=4)
+
+        self.sl_spray_blend = Slider(f, "开环混合比", 0.0, 1.0, self.cfg.spray_blend,
+                                     command=lambda v: setattr(self.cfg, 'spray_blend', v))
+        self.sl_spray_blend.pack(fill=tk.X, padx=16, pady=4)
+
+        SectionHeader(f, "开火检测").pack(fill=tk.X, padx=16, pady=(12, 4))
+
+        self.dd_trigger = Dropdown(f, "扳机按键", ["无 (仅音频+像素)", "左键", "右键"],
+                                   default="无 (仅音频+像素)")
+        self.dd_trigger.pack(fill=tk.X, padx=16, pady=4)
+
+        self.chk_audio_ch = CheckRow(f, "音频通道（枪声环）", default=True)
+        self.chk_audio_ch.pack(fill=tk.X, padx=16, pady=2)
+
+        self.chk_pixel_ch = CheckRow(f, "像素跳变通道", default=True)
+        self.chk_pixel_ch.pack(fill=tk.X, padx=16, pady=2)
+
+        SectionHeader(f, "武器自动识别").pack(fill=tk.X, padx=16, pady=(12, 4))
+
+        self.chk_weapon_detect = CheckRow(f, "启用武器自动检测", default=True,
+                                          command=lambda v: None)
+        self.chk_weapon_detect.pack(fill=tk.X, padx=16, pady=2)
+
+        self.dd_wd_hud_region = Dropdown(f, "HUD 弹药区域", ["默认 (右下)", "自定义"],
+                                         default="默认 (右下)")
+        self.dd_wd_hud_region.pack(fill=tk.X, padx=16, pady=4)
+
+        self.sl_wd_tolerance = Slider(f, "射速匹配容差 (s)", 0.010, 0.060, 0.025,
+                                      command=None)
+        self.sl_wd_tolerance.pack(fill=tk.X, padx=16, pady=4)
+
+        self.lbl_detected_weapon = tk.Label(f, text="当前识别: —", font=("STHeiti", 10),
+                                            fg=TEXT_D, bg=BG_CARD, anchor=tk.W)
+        self.lbl_detected_weapon.pack(fill=tk.X, padx=16, pady=(8, 4))
+
+    # === Right panel =========================================================
+
+    def _build_status_panel(self, parent):
+        frame = tk.Frame(parent, bg=BG_CARD)
+        frame.pack(fill=tk.X, padx=8, pady=(12, 0))
+
+        tk.Label(frame, text="● 运行状态", font=("STHeiti", 11, "bold"),
+                 fg=ACCENT, bg=BG_CARD).pack(anchor=tk.W)
+
+        self.status_labels: dict[str, tk.Label] = {}
+        for key, label in [("fps", "帧率"), ("targets", "目标数"),
+                           ("sounds", "声音事件"), ("firing", "开火源"),
+                           ("weapon", "当前武器")]:
+            row = tk.Frame(frame, bg=BG_CARD)
+            row.pack(fill=tk.X, pady=1)
+            tk.Label(row, text=label, font=("STHeiti", 9), fg=TEXT_D,
+                     bg=BG_CARD).pack(side=tk.LEFT)
+            lbl = tk.Label(row, text="—", font=("Menlo", 9), fg=TEXT_W,
+                           bg=BG_CARD)
+            lbl.pack(side=tk.RIGHT)
+            self.status_labels[key] = lbl
+
+    def _build_profile_panel(self, parent):
+        frame = tk.Frame(parent, bg=BG_CARD)
+        frame.pack(fill=tk.BOTH, expand=True, padx=8, pady=(16, 8))
+
+        tk.Label(frame, text="配置预设", font=("STHeiti", 11, "bold"),
+                 fg=ACCENT, bg=BG_CARD).pack(anchor=tk.W)
+
+        # Profile listbox
+        lb_frame = tk.Frame(frame, bg=BG_DARK)
+        lb_frame.pack(fill=tk.BOTH, expand=True, pady=(6, 0))
+
+        self.profile_listbox = tk.Listbox(lb_frame, bg=BG_TAB, fg=TEXT_G,
+                                          selectbackground=ACCENT_DIM,
+                                          selectforeground=TEXT_W,
+                                          font=("STHeiti", 10), borderwidth=0,
+                                          activestyle="none")
+        self.profile_listbox.pack(fill=tk.BOTH, expand=True)
+
+        btn_row = tk.Frame(frame, bg=BG_CARD)
+        btn_row.pack(fill=tk.X, pady=(6, 0))
+
+        for text, cmd in [("保存", self._save_profile), ("加载", self._load_selected),
+                          ("删除", self._delete_profile)]:
+            tk.Button(btn_row, text=text, font=("STHeiti", 9), bg=BG_TAB,
+                      fg=TEXT_G, activebackground=BORDER, activeforeground=TEXT_W,
+                      relief=tk.FLAT, padx=8, pady=2, command=cmd).pack(side=tk.LEFT, padx=(0, 4))
+
+        self._refresh_profile_list()
+
+    def _build_bottom_bar(self):
+        bar = tk.Frame(self.root, bg=BG_CARD, height=56)
+        bar.pack(fill=tk.X, side=tk.BOTTOM)
+        # top border line
+        tk.Frame(bar, height=1, bg=BORDER).pack(fill=tk.X, side=tk.TOP)
+
+        inner = tk.Frame(bar, bg=BG_CARD)
+        inner.pack(fill=tk.X, padx=20, pady=8)
+
+        # Start button
+        self.btn_start = tk.Button(inner, text="▶ 启动", font=("STHeiti", 13, "bold"),
+                                   bg=GREEN, fg="white", activebackground="#45a858",
+                                   activeforeground="white", relief=tk.FLAT,
+                                   padx=20, pady=6, cursor="hand2",
+                                   command=self._start)
+        self.btn_start.pack(side=tk.LEFT, padx=(0, 10))
+
+        # Stop button
+        self.btn_stop = tk.Button(inner, text="■ 停止", font=("STHeiti", 13, "bold"),
+                                  bg=RED, fg="white", activebackground="#3a3eb8",
+                                  activeforeground="white", relief=tk.FLAT,
+                                  padx=20, pady=6, cursor="hand2", state=tk.DISABLED,
+                                  command=self._stop)
+        self.btn_stop.pack(side=tk.LEFT, padx=(0, 20))
+
+        # Source selector
+        tk.Label(inner, text="来源:", font=("STHeiti", 10), fg=TEXT_G,
+                 bg=BG_CARD).pack(side=tk.LEFT, padx=(0, 4))
+        self.dd_source = Dropdown(inner, "", ["screen", "video", "image"],
+                                  default="screen")
+        self.dd_source.pack(side=tk.LEFT, padx=(0, 12))
+
+        # Audio toggle
+        self.chk_audio_on = CheckRow(inner, "音频", default=False)
+        self.chk_audio_on.pack(side=tk.LEFT, padx=(0, 8))
+
+        # Aim toggle
+        self.chk_aim_on = CheckRow(inner, "瞄准", default=False)
+        self.chk_aim_on.pack(side=tk.LEFT, padx=(0, 8))
+
+        # Recoil toggle
+        self.chk_recoil_on = CheckRow(inner, "压枪", default=True)
+        self.chk_recoil_on.pack(side=tk.LEFT, padx=(0, 20))
+
+        # Preview toggle
+        self.chk_preview = CheckRow(inner, "预览窗口", default=True)
+        self.chk_preview.pack(side=tk.LEFT)
+
+    # === Actions =============================================================
+
+    def _start(self):
+        """Start the pipeline in a background thread."""
+        if self._running:
+            return
+        self._running = True
+        self.btn_start.config(state=tk.DISABLED)
+        self.btn_stop.config(state=tk.NORMAL)
+
+        t = threading.Thread(target=self._run_pipeline, daemon=True)
+        self._pipeline_thread = t
+        t.start()
+
+    def _stop(self):
+        """Signal pipeline to stop."""
+        self._running = False
+        self.btn_start.config(state=tk.NORMAL)
+        self.btn_stop.config(state=tk.DISABLED)
+
+    def _run_pipeline(self):
+        """Build args namespace and call pipeline.run()."""
+        try:
+            from .pipeline import run as pipeline_run
+            import argparse
+
+            # Build a Namespace from current GUI state
+            ns = argparse.Namespace(
+                source=self.dd_source.get(),
+                image=None,
+                video=None,
+                monitor=1,
+                model=self.cfg.model,
+                conf=self.cfg.conf,
+                imgsz=self.cfg.imgsz,
+                device=self.dd_device.get() if self.dd_device.get() != "自动" else None,
+                detect_every=int(self.sl_detect_every.get()),
+                audio=self.chk_audio_on.get(),
+                audio_device=None,
+                aim=self.chk_aim_on.get(),
+                aim_strategy=self.dd_strategy.get(),
+                sens_x=self.sl_sens_x.get(),
+                sens_y=self.sl_sens_y.get(),
+                scope_zoom=self.sl_scope_zoom.get(),
+                aim_inject=False,
+                recoil=self.chk_recoil_on.get(),
+                recoil_inject=False,
+                trigger_key=self._trigger_key_value(),
+                spray=self.cfg.spray_pattern,
+                spray_blend=self.cfg.spray_blend,
+                preview=self.chk_preview.get(),
+                overlay=False,
+                headless=False,
+                save=None,
+            )
+
+            # Validate source
+            if ns.source == "video":
+                path = filedialog.askopenfilename(
+                    title="选择视频文件",
+                    filetypes=[("视频文件", "*.mp4 *.avi *.mkv"), ("所有", "*.*")])
+                if not path:
+                    self._stop()
+                    return
+                ns.video = path
+            elif ns.source == "image":
+                path = filedialog.askopenfilename(
+                    title="选择图片",
+                    filetypes=[("图片", "*.jpg *.png *.bmp"), ("所有", "*.*")])
+                if not path:
+                    self._stop()
+                    return
+                ns.image = path
+
+            pipeline_run(self.cfg, ns)
+        except Exception as e:
+            print(f"[gui] pipeline error: {e}")
+        finally:
+            self.root.after(0, self._on_pipeline_done)
+
+    def _on_pipeline_done(self):
+        self._running = False
+        self.btn_start.config(state=tk.NORMAL)
+        self.btn_stop.config(state=tk.DISABLED)
+
+    def _trigger_key_value(self) -> str | None:
+        v = self.dd_trigger.get()
+        if "左" in v:
+            return "left"
+        elif "右" in v:
+            return "right"
+        return None
+
+    # === Status update (called from pipeline thread via root.after) ==========
+
+    def update_status(self, fps: float = 0, targets: int = 0,
+                      sounds: int = 0, firing: str = "—", weapon: str = "—"):
+        """Thread-safe status update."""
+        self.root.after(0, lambda: self._apply_status(fps, targets, sounds, firing, weapon))
+
+    def _apply_status(self, fps, targets, sounds, firing, weapon):
+        self.status_labels["fps"].config(text=f"{fps:.1f}")
+        self.status_labels["targets"].config(text=str(targets))
+        self.status_labels["sounds"].config(text=str(sounds))
+        self.status_labels["firing"].config(text=firing)
+        self.status_labels["weapon"].config(text=weapon)
+
+    # === Profile management ===================================================
+
+    def _refresh_profile_list(self):
+        self.profile_listbox.delete(0, tk.END)
+        for name in self.pm.list_profiles():
+            self.profile_listbox.insert(tk.END, name)
+
+    def _save_profile(self):
+        name = filedialog.asksaveasfilename(
+            title="保存配置预设", defaultextension=".json",
+            initialfile="新预设.json")
+        if not name:
+            return
+        stem = Path(name).stem
+        data = config_to_dict(self.cfg)
+        # Add GUI-specific fields
+        data.update({
+            "source": self.dd_source.get(),
+            "audio": self.chk_audio_on.get(),
+            "aim": self.chk_aim_on.get(),
+            "recoil": self.chk_recoil_on.get(),
+            "preview": self.chk_preview.get(),
+            "aim_strategy": self.dd_strategy.get(),
+            "sens_x": self.sl_sens_x.get(),
+            "sens_y": self.sl_sens_y.get(),
+            "scope_zoom": self.sl_scope_zoom.get(),
+        })
+        self.pm.save(stem, data)
+        self._refresh_profile_list()
+
+    def _load_selected(self):
+        sel = self.profile_listbox.curselection()
+        if not sel:
+            return
+        name = self.profile_listbox.get(sel[0])
+        data = self.pm.load(name)
+        if data is None:
+            messagebox.showwarning("加载失败", f"无法读取预设: {name}")
+            return
+        # Apply to config
+        new_cfg = config_from_dict(data)
+        for field_name in ("conf", "iou", "imgsz", "model", "detect_every_n_frames",
+                           "track_smoothing", "onset_ratio", "min_energy_floor",
+                           "gunshot_strength", "gunshot_strength_back", "back_hf_min",
+                           "pan_gain", "pan_offset_deg", "smoothing_alpha",
+                           "spray_pattern", "spray_blend"):
+            if hasattr(new_cfg, field_name):
+                setattr(self.cfg, field_name, getattr(new_cfg, field_name))
+        # Sync GUI widgets
+        self.sl_conf.set(self.cfg.conf)
+        self.sl_iou.set(self.cfg.iou)
+        self.dd_imgsz.set(str(self.cfg.imgsz))
+        self.dd_model.set(self.cfg.model)
+        self.sl_detect_every.set(float(self.cfg.detect_every_n_frames))
+        self.sl_track_smooth.set(self.cfg.track_smoothing)
+        self.sl_onset_ratio.set(self.cfg.onset_ratio)
+        self.sl_min_energy.set(self.cfg.min_energy_floor)
+        self.sl_gunshot_str.set(self.cfg.gunshot_strength)
+        self.sl_gunshot_back.set(self.cfg.gunshot_strength_back)
+        self.sl_back_hf.set(self.cfg.back_hf_min)
+        self.sl_pan_gain.set(self.cfg.pan_gain)
+        self.sl_pan_offset.set(self.cfg.pan_offset_deg)
+        self.sl_smooth_alpha.set(self.cfg.smoothing_alpha)
+        self.dd_spray.set(self.cfg.spray_pattern)
+        self.sl_spray_blend.set(self.cfg.spray_blend)
+
+    def _delete_profile(self):
+        sel = self.profile_listbox.curselection()
+        if not sel:
+            return
+        name = self.profile_listbox.get(sel[0])
+        if messagebox.askyesno("确认删除", f"删除预设「{name}」？"):
+            self.pm.delete(name)
+            self._refresh_profile_list()
+
+    # === Run ==================================================================
+
+    def run(self):
+        """Enter the tkinter main loop."""
+        self.root.mainloop()
+
+
+# --- Entry point ---------------------------------------------------------------
+
+def launch_gui(cfg: Config | None = None):
+    """Launch the control panel. Can be called from pipeline --gui."""
+    panel = ControlPanel(cfg)
+    return panel
+
+
+if __name__ == "__main__":
+    panel = ControlPanel()
+    panel.run()
