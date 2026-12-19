@@ -37,7 +37,26 @@ class Config:
     min_strength: float = 0.001        # ignore near-silence onsets
     gunshot_strength: float = 0.17     # sqrt(stereo raw energy) over kind window;
                                       # gunshot gain>=0.5 reads ~0.20+, footsteps <=0.14
+    gunshot_strength_back: float = 0.6 # multiplier on gunshot_strength when the onset
+                                      # block is classified as "behind": the pinna notch
+                                      # costs a rear source ~2.7x HF energy (probe fb26:
+                                      # back g=1.0 reads s=0.148 vs front 0.393), so the
+                                      # threshold drops to 0.102 and loud rear gunshots
+                                      # keep their kind while front footsteps (<=0.083)
+                                      # stay safely below it.
     smoothing_alpha: float = 0.35      # EMA alpha for bearing angle
+
+    # --- front/back (HRTF spectral cue, v2) -------------------------------
+    # Pure stereo pan carries no elevation/front-back information; the pinna
+    # notch does. Measured on synthesized HRTF cues (probe fb8..fb29): HF L/R
+    # ratio is set by pan alone and says nothing about front/back — what differs
+    # is the *absolute* HF energy of the onset block. Front sources read
+    # 1.2e-2 .. 4.8e-1 (footstep g=0.25 up to gunshot g=1.0); rear sources top
+    # out at 1.5e-3 even for a full-power gunshot, because the pinna notch eats
+    # most of the HF before it reaches the ear. A bed-only track tops around
+    # 9e-5. `back_hf_min` sits in the empty band between them (geometric mid
+    # ~4.3e-3); anything below is classified as behind the player.
+    back_hf_min: float = 0.002         # onset-block HF energy under this => "behind"
 
     # --- bearing calibration (see scripts/test_scenarios.py) -----------------
     # Constant-power pan is monotonic and near-linear on the -90..+90 axis;
@@ -47,3 +66,10 @@ class Config:
     # the analyzer stays honest until calibrated against real game audio.
     pan_gain: float = 1.0
     pan_offset_deg: float = 0.0
+
+    # --- recoil spray patterns (v2) -----------------------------------------
+    # Open-loop per-weapon pull curves blended with the closed-loop drift
+    # tracker in recoil.py. `spray_pattern` selects a preset; "none" keeps v1
+    # behaviour (closed loop only). Units: px/tick at 60fps, index = shot no.
+    spray_pattern: str = "none"        # none | m416 | akm | beryl762
+    spray_blend: float = 0.5           # weight of the open-loop curve (0..1)

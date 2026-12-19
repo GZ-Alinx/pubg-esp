@@ -2,6 +2,7 @@
 
 Usage examples:
   pubg-esp --source image --image shot.jpg --preview        # offline test
+  pubg-esp --source video --video clip.mp4 --audio          # offline replay + audio
   pubg-esp --source screen --audio                          # live on Windows
   pubg-esp --source screen --aim --recoil                   # + aim assist
   pubg-esp --source screen --overlay                        # transparent topmost win
@@ -12,12 +13,17 @@ Data flow per tick:
         -> AimController.update(dets)      -> mouse counts   [if --aim]
         -> RecoilCompensator.update(frame) -> pull px        [if --recoil]
         -> draw_frame + AIM label          -> preview / overlay / headless save
+
+Firing signal (v2): three channels, OR-ed — real trigger key state (--trigger-key),
+gunshot events in the audio ring, and the center-crop brightness jump. The key
+channel is exact while held; the others cover setups without a readable key.
 """
 
 from __future__ import annotations
 
 import argparse
 import sys
+import threading
 import time
 
 import cv2
@@ -39,21 +45,65 @@ def build_cfg(args: argparse.Namespace) -> Config:
         imgsz=args.imgsz,
         device=args.device,
         detect_every_n_frames=args.detect_every,
+        spray_pattern=getattr(args, "spray", "none"),
+        spray_blend=getattr(args, "spray_blend", 0.5),
     )
+
+
+# ------------------------------------------------------------- trigger key ----
+
+class TriggerKeyState:
+    """Real mouse-button state via GetAsyncKeyState (Windows only).
+
+    v1 firing was inferred from audio/pixels; this reads the actual button so a
+    held trigger is exact and a tap is not missed between frames. Non-Windows
+    dev boxes report "unknown" and the other channels take over.
+    """
+
+    VK_LBUTTON = 0x01
+    VK_RBUTTON = 0x02
+
+    def __init__(self, button: str = "left"):
+        self.vk = self.VK_RBUTTON if button == "right" else self.VK_LBUTTON
+        self._get_state = None
+        try:
+            import ctypes
+
+            user32 = ctypes.windll.user32
+            user32.GetAsyncKeyState.argtypes = [ctypes.c_int]
+            user32.GetAsyncKeyState.restype = ctypes.c_short
+            self._get_state = user32.GetAsyncKeyState
+        except Exception:
+            pass  # non-Windows dev box
+
+    @property
+    def available(self) -> bool:
+        return self._get_state is not None
+
+    def pressed(self) -> bool | None:
+        """True/False when readable, None on a dev box without user32."""
+        if self._get_state is None:
+            return None
+        return bool(self._get_state(self.vk) & 0x8000)
 
 
 class FiringDetector:
     """Decides the `firing` flag for recoil compensation.
 
-    v1 (audio): any gunshot SoundEvent in the ring => firing. Works when a
-    WASAPI loopback device is available; coarse but zero extra wiring.
-    v2 (pixel): center-crop brightness jump between ticks — catches trigger
-    pulls even with audio off, and muzzle flash/hit markers pop the metric.
+    Channels, OR-ed (first exact one wins):
+      * trigger key (--trigger-key): GetAsyncKeyState of L/R mouse button —
+        exact while held; the v2 upgrade over inference.
+      * audio: any gunshot SoundEvent in the ring => firing. Works when a
+        WASAPI loopback device is available; coarse but zero extra wiring.
+      * pixel: center-crop brightness jump between ticks — catches trigger
+        pulls even with audio off, and muzzle flash/hit markers pop the metric.
     """
 
     def __init__(self, ring: SoundEventRing | None = None,
-                 pixel_ratio: float = 2.5, min_px: float = 6.0):
+                 pixel_ratio: float = 2.5, min_px: float = 6.0,
+                 key_state: TriggerKeyState | None = None):
         self.ring = ring
+        self.key_state = key_state
         self.pixel_ratio = pixel_ratio   # jump must exceed ema * (ratio - 1)
         self.min_px = min_px             # ... and this many gray levels
         self._ema: float | None = None
@@ -71,11 +121,19 @@ class FiringDetector:
         return float(np.mean(bright)) if bright.size else 0.0
 
     def update(self, frame_bgr: np.ndarray | None = None) -> bool:
+        # channel 1: real trigger key state (exact while held)
+        if self.key_state is not None:
+            ks = self.key_state.pressed()
+            if ks is True:
+                return True
+
+        # channel 2: gunshot events in the audio ring
         audio_hit = (self.ring is not None
                      and any(e.kind == "gunshot" for e in self.ring.active(0.6)))
         if audio_hit:
             return True
 
+        # channel 3: pixel jump
         if frame_bgr is None:
             return False
         b = self._center_brightness(frame_bgr)
@@ -89,7 +147,8 @@ class FiringDetector:
 
 
 def run(cfg: Config, args: argparse.Namespace) -> None:
-    src = get_source(args.source, image_path=args.image, monitor=args.monitor)
+    src = get_source(args.source, image_path=args.image, monitor=args.monitor,
+                     video_path=getattr(args, "video", None))
 
     print(f"[capture] {src.name}")
     detector = PlayerDetector(cfg)
@@ -99,8 +158,32 @@ def run(cfg: Config, args: argparse.Namespace) -> None:
     if args.audio:
         analyzer = AudioBearingAnalyzer(cfg)
         ring = SoundEventRing()
-        start_loopback_capture(analyzer, ring, device=args.audio_device)
-        print(f"[audio]   loopback capture started (device={args.audio_device})")
+        if getattr(args, "video", None):
+            # offline replay: decode the file's track and feed it on the video
+            # timeline (same shape as loopback blocks), no live capture thread.
+            from .capture.video import VideoSource, decode_audio
+
+            assert isinstance(src, VideoSource)
+            audio = decode_audio(args.video, cfg.sample_rate)
+            if len(audio) == 0:
+                print("[audio]   file has no track — bearing off")
+                ring = None
+            else:
+                win = analyzer.win
+                sr = cfg.sample_rate
+
+                def _feed() -> None:
+                    for start in range(0, len(audio), win):
+                        blk = audio[start:start + win]
+                        ev = analyzer.process_block(blk, t=start / sr)
+                        if ev is not None:
+                            ring.push(ev)
+
+                threading.Thread(target=_feed, daemon=True).start()
+                print(f"[audio]   file track {len(audio)/sr:.1f}s feeding on video timeline")
+        else:
+            start_loopback_capture(analyzer, ring, device=args.audio_device)
+            print(f"[audio]   loopback capture started (device={args.audio_device})")
 
     aim: AimController | None = None
     injector: MouseInjector | None = None
@@ -117,10 +200,19 @@ def run(cfg: Config, args: argparse.Namespace) -> None:
     recoil: RecoilCompensator | None = None
     firing_det: FiringDetector | None = None
     if args.recoil:
-        recoil = RecoilCompensator()
-        firing_det = FiringDetector(ring=ring)
+        recoil = RecoilCompensator(spray_pattern=cfg.spray_pattern,
+                                   spray_blend=cfg.spray_blend)
+        key_state = TriggerKeyState(args.trigger_key) if args.trigger_key else None
+        firing_det = FiringDetector(ring=ring, key_state=key_state)
+        chans = []
+        if key_state is not None and key_state.available:
+            chans.append(f"key:{args.trigger_key}")
+        if ring is not None:
+            chans.append("audio")
+        chans.append("pixel")
         print("[recoil]  compensation on "
-              f"(firing={'audio+pixel' if ring else 'pixel'})")
+              f"(spray={cfg.spray_pattern} blend={cfg.spray_blend} "
+              f"firing={'|'.join(chans)})")
 
     overlay_win = None
     if args.overlay:
@@ -137,7 +229,11 @@ def run(cfg: Config, args: argparse.Namespace) -> None:
     try:
         while True:
             t0 = time.time()
-            frame = src.read()
+            try:
+                frame = src.read()
+            except StopIteration:
+                print(f"[capture] source ended after {frame_no} frames")
+                break
             frame_no += 1
             h, w = frame.shape[:2]
 
@@ -199,8 +295,9 @@ def run(cfg: Config, args: argparse.Namespace) -> None:
 
 def main(argv: list[str] | None = None) -> None:
     p = argparse.ArgumentParser(prog="pubg-esp", description="PUBG vision ESP")
-    p.add_argument("--source", choices=["screen", "image"], default="screen")
+    p.add_argument("--source", choices=["screen", "image", "video"], default="screen")
     p.add_argument("--image", help="image path when --source image")
+    p.add_argument("--video", help="video path when --source video (offline replay)")
     p.add_argument("--monitor", type=int, default=1)
     p.add_argument("--model", default="yolo26n.pt")
     p.add_argument("--conf", type=float, default=0.25)
@@ -220,6 +317,13 @@ def main(argv: list[str] | None = None) -> None:
     # recoil
     p.add_argument("--recoil", action="store_true", help="enable recoil compensation")
     p.add_argument("--recoil-inject", action="store_true", help="inject pull via SendInput")
+    p.add_argument("--trigger-key", choices=["left", "right"], default=None,
+                   help="read real mouse-button state (Windows GetAsyncKeyState)")
+    # spray pattern (v2)
+    p.add_argument("--spray", choices=["none", "m416", "akm", "beryl762"], default="none",
+                   help="open-loop per-weapon pull curve")
+    p.add_argument("--spray-blend", type=float, default=0.5,
+                   help="weight of the open-loop curve (0..1)")
     # output
     p.add_argument("--preview", action="store_true", help="cv2 preview window")
     p.add_argument("--overlay", action="store_true", help="transparent topmost overlay (Windows)")
@@ -229,6 +333,8 @@ def main(argv: list[str] | None = None) -> None:
 
     if args.source == "image" and not args.image:
         p.error("--source image requires --image PATH")
+    if args.source == "video" and not args.video:
+        p.error("--source video requires --video PATH")
 
     run(build_cfg(args), args)
 

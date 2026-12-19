@@ -73,6 +73,24 @@ def pan(mono: np.ndarray, bearing_deg: float) -> np.ndarray:
     return out
 
 
+def hrtf_back(block: np.ndarray, cutoff: float = 3200.0) -> np.ndarray:
+    """Simulate a rear source: FFT lowpass on both channels (pinna notch).
+
+    Measured on synthesized cues (probe fb8..fb29): the pinna notch costs a rear
+    source most of its HF energy — front gunshots read 1.2e-2..4.8e-1 onset HF,
+    rear ones top out at 1.5e-3 even at full gain. A 4th-order Butterworth-style
+    lowpass at 3.2kHz reproduces that split cleanly.
+    """
+    n = len(block)
+    freqs = np.fft.rfftfreq(n, 1.0 / SR)
+    H = 1.0 / (1.0 + (freqs / cutoff) ** 4)
+    out = np.zeros_like(block)
+    for ch in range(2):
+        spec = np.fft.rfft(block[:, ch]) * H
+        out[:, ch] = np.fft.irfft(spec, n)
+    return out.astype(np.float32)
+
+
 def add(dst: np.ndarray, src: np.ndarray, t_s: float, gain: float = 1.0) -> None:
     """Mix `src` into `dst` at time `t_s`, scaled by `gain` (in place)."""
     i = int(t_s * SR)
@@ -124,9 +142,11 @@ class Case:
     bearing_deg: float
     gain: float
     kind: str = "gunshot"          # what we injected
+    front: bool | None = None      # HRTF front/back (None = not checked)
     got_bearing: float | None = None
     got_strength: float | None = None
     got_kind: str | None = None
+    got_front: bool | None = None
     dt: float | None = None
 
     @property
@@ -168,6 +188,7 @@ def judge(cases: list[Case], events: list, tol: float = 0.20) -> None:
         c.got_bearing = round(ev.bearing_deg, 1)
         c.got_strength = round(ev.strength, 3)
         c.got_kind = ev.kind
+        c.got_front = ev.front
         c.dt = round(ev.t - c.t_s, 3)
 
 
@@ -177,7 +198,15 @@ def passes(c: Case, err_limit: float) -> bool:
         return False
     front = abs(c.bearing_deg) < 12.0          # sign meaningless near centre
     side_ok = front or math.copysign(1, c.got_bearing) == math.copysign(1, c.bearing_deg)
-    return side_ok and (c.err <= err_limit or front)
+    ok_err = side_ok and (c.err <= err_limit or front)
+    ok_kind = c.got_kind == c.kind
+    # HRTF front/back: only checked when the case declares one. A rear footstep
+    # is physically quiet (pinna notch) and may legitimately be missed, so we
+    # only require the front flag when an event was actually detected.
+    ok_fb = True
+    if c.front is not None and c.got_bearing is not None:
+        ok_fb = c.got_front is c.front
+    return ok_err and ok_kind and ok_fb
 
 
 def report(cases: list[Case], err_limit: float, kind_check: bool = True) -> tuple[int, int]:
@@ -188,25 +217,39 @@ def report(cases: list[Case], err_limit: float, kind_check: bool = True) -> tupl
         if c.group != group:
             group = c.group
             print(f"\n  {group}")
-            print("    " + f"{'t':>6} {'want':>7} {'gain':>5} {'got':>8} "
-                  f"{'err':>6} {'str':>6} {'kind':<9} {'dt':>6}  verdict")
+            hdr = (f"{'t':>6} {'want':>7} {'gain':>5} {'got':>8} "
+                   f"{'err':>6} {'str':>6} {'kind':<9} {'dt':>6}")
+            if any(c.front is not None for c in cases):
+                hdr += f"  {'front':<6}"
+            print("    " + hdr + "  verdict")
         if c.got_bearing is None:
-            print(f"    {c.t_s:6.2f} {c.bearing_deg:+7.1f} {c.gain:5.2f} "
-                  f"{'--':>8} {'--':>6} {'--':>6} {c.kind:<9} {'--':>6}  MISSED")
+            line = (f"    {c.t_s:6.2f} {c.bearing_deg:+7.1f} {c.gain:5.2f} "
+                    f"{'--':>8} {'--':>6} {'--':>6} {c.kind:<9} {'--':>6}")
+            if any(c.front is not None for c in cases):
+                line += f"  {('F' if c.front else 'B') if c.front is not None else '--':<6}"
+            print(line + "  MISSED")
             ntot += 1
             continue
 
         err = c.err
         front = abs(c.bearing_deg) < 12.0
         side_ok = front or math.copysign(1, c.got_bearing) == math.copysign(1, c.bearing_deg)
-        ok_err = err <= err_limit or front
+        ok_err = side_ok and (err <= err_limit or front)
         ok_kind = (c.got_kind == c.kind) if kind_check else True
-        ok = side_ok and ok_err and ok_kind
+        ok_fb = True
+        if c.front is not None:
+            ok_fb = c.got_front is c.front
+        ok = ok_err and ok_kind and ok_fb
         npass += ok
         ntot += 1
-        print(f"    {c.t_s:6.2f} {c.bearing_deg:+7.1f} {c.gain:5.2f} "
-              f"{c.got_bearing:+8.1f} {err:6.1f} {c.got_strength:6.3f} "
-              f"{c.got_kind:<9} {c.dt:+6.2f}  {'PASS' if ok else 'FAIL'}")
+        line = (f"    {c.t_s:6.2f} {c.bearing_deg:+7.1f} {c.gain:5.2f} "
+                f"{c.got_bearing:+8.1f} {err:6.1f} {c.got_strength:6.3f} "
+                f"{c.got_kind:<9} {c.dt:+6.2f}")
+        if any(c.front is not None for c in cases):
+            want_fb = ('F' if c.front else 'B') if c.front is not None else '--'
+            got_fb = ('F' if c.got_front else 'B') if c.got_front is not None else '--'
+            line += f"  {want_fb}->{got_fb:<4}"
+        print(line + f"  {'PASS' if ok else 'FAIL'}")
     return npass, ntot
 
 
@@ -348,6 +391,44 @@ def scenario_footstep_noise(cfg: Config) -> tuple[list[Case], list]:
     return cases, run_track(track, cfg)
 
 
+def scenario_front_back(cfg: Config) -> tuple[list[Case], list]:
+    """I: HRTF front/back separation — the v2 spectral cue.
+
+    Front and rear gunshots at two gains each, plus front/rear footsteps. The
+    pinna notch costs a rear source ~2.7x of kind-window energy, so `gunshot_
+    strength_back` relaxes the threshold when the onset HF says "behind" — rear
+    gunshots must keep their kind *and* report front=False. Rear footsteps are
+    physically quiet and may legitimately be missed; only detected ones are
+    judged on the front flag.
+    """
+    g_blk, f_blk = gunshot(SR), footstep(SR)
+    # (t, bearing, gain, kind, front). Rear gunshots at g>=0.5 must keep their
+    # kind via gunshot_strength_back; rear footsteps are physically quiet and
+    # may legitimately be missed (only detected ones are judged on `front`).
+    plan: list[tuple[float, float, float, str, bool]] = []
+    t = 0.5
+    for b in (-60.0, 45.0):
+        for g in (1.0, 0.5):
+            plan.append((t, b, g, "gunshot", True)); t += 0.7
+    for b in (-60.0, 45.0):
+        for g in (1.0, 0.5):
+            plan.append((t, b, g, "gunshot", False)); t += 0.7
+    for b in (-45.0, 30.0):
+        plan.append((t, b, 0.35, "footstep", True)); t += 0.6
+
+    dur = plan[-1][0] + 1.0
+    track = np.zeros((int(dur * SR), 2), dtype=np.float32)
+    cases: list[Case] = []
+    for (t_ev, b, g, kind, front) in plan:
+        src = pan(g_blk if kind == "gunshot" else f_blk, b)
+        if not front:
+            src = hrtf_back(src)
+        add(track, src, t_ev, gain=g)
+        cases.append(Case("fb", "I. HRTF front/back (pinna notch cue)",
+                          t_ev, b, g, kind, front))
+    return cases, run_track(track, cfg)
+
+
 def calibrate_pan_gain(cfg: Config) -> float | None:
     """Measure the pan compression curve and return a corrective gain.
 
@@ -397,7 +478,8 @@ def main() -> int:
 
     builders = [scenario_bearing_sweep, scenario_levels, scenario_noise,
                 scenario_rapid_fire, scenario_mixed, scenario_footstep_only,
-                scenario_footstep_walk, scenario_footstep_noise]
+                scenario_footstep_walk, scenario_footstep_noise,
+                scenario_front_back]
 
     all_cases: list[Case] = []
     for fn in builders:

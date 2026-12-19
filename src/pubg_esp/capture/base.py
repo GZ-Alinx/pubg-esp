@@ -99,12 +99,25 @@ class ImageSource(FrameSource):
 
 def get_source(kind: str, *, monitor: int | dict | None = None,
                region: tuple[int, int, int, int] | None = None,
-               image_path: str | Path | None = None) -> FrameSource:
-    """Factory. kind: 'screen' (dxcam on Windows, mss elsewhere), 'image'."""
+               image_path: str | Path | None = None,
+               video_path: str | Path | None = None) -> FrameSource:
+    """Factory. kind: 'screen' (dxcam on Windows, mss elsewhere), 'image', 'video'.
+
+    'video' replays a file frame-by-frame at its own fps — the offline stand-in
+    for dxcam/mss used by scripts/test_video.py and `--source video` in the
+    pipeline. Audio comes separately via capture.video.decode_audio().
+    """
     if kind == "image":
         if not image_path:
             raise ValueError("kind='image' requires image_path")
         return ImageSource(image_path)
+
+    if kind == "video":
+        from .video import VideoSource
+
+        if not video_path:
+            raise ValueError("kind='video' requires video_path")
+        return VideoSource(video_path)
 
     if kind == "screen":
         import sys

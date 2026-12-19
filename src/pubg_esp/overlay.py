@@ -77,17 +77,20 @@ def draw_bearing_arrows(img: np.ndarray, events: Sequence[SoundEvent],
             hy = int(tip_y + 14 * math.cos(ang + side * 0.5))
             cv2.line(img, (tip_x, tip_y), (hx, hy), col, 3, cv2.LINE_AA)
 
-        # degree readout at the tip: "L72" / "R48" — turn your view this far
+        # degree readout at the tip: "L72" / "R48" — turn your view this far;
+        # rear sources (HRTF cue) get a "B" suffix so you know to keep turning
         if cfg.show_bearing_label:
             side = "L" if ev.bearing_deg < 0 else "R"
             label = f"{side}{abs(ev.bearing_deg):.0f}"
+            if ev.front is False:
+                label += "B"
             tw, th = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.55, 2)[0]
             lx = int(np.clip(tip_x - tw // 2, 4, w - tw - 4))
             ly = int(np.clip(tip_y - 10, th + 6, h - 6))
             cv2.putText(img, label, (lx, ly), cv2.FONT_HERSHEY_SIMPLEX,
                         0.55, col, 2, cv2.LINE_AA)
 
-    # legend under the ring: which colour is which source
+    # legend under the ring: which colour is which source (+ rear marker)
     if events and cfg.show_bearing_label:
         kinds = {ev.kind for ev in events}
         lx, ly = cx - r, cy + r + 26
@@ -99,6 +102,10 @@ def draw_bearing_arrows(img: np.ndarray, events: Sequence[SoundEvent],
             cv2.putText(img, txt, (lx, ly), cv2.FONT_HERSHEY_SIMPLEX,
                         0.5, col, 1, cv2.LINE_AA)
             lx += int(cv2.getTextSize(txt, cv2.FONT_HERSHEY_SIMPLEX, 0.5, 1)[0][0]) + 18
+        if any(ev.front is False for ev in events):
+            txt = "B=BEHIND"
+            cv2.putText(img, txt, (lx, ly), cv2.FONT_HERSHEY_SIMPLEX,
+                        0.5, (160, 160, 160), 1, cv2.LINE_AA)
 
 
 def draw_frame(frame: np.ndarray, dets: Iterable[Detection],

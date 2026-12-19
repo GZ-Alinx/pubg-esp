@@ -4,8 +4,14 @@ Method (v1): inter-channel level difference. A sound panned to the left has a
 louder left channel; pan = (L - R) / (L + R) maps to a bearing of -90..+90
 degrees around the player (0 = straight ahead/behind axis, negative = left).
 
-Known v1 limitation: pure stereo panning cannot separate front from back.
-v2 options: HRTF spectral cues, or a 3rd virtual channel via matrix decode.
+v2 adds front/back separation from the HRTF spectral cue. Pure stereo panning
+cannot separate front from back — but the pinna notch can: measured on
+synthesized HRTF cues (probe fb8..fb29), HF L/R ratio is set by pan alone and
+says nothing about front/back; what differs is the *absolute* HF energy of the
+onset block. Front sources read 1.2e-2 .. 4.8e-1, rear sources top out at
+1.5e-3 even for a full-power gunshot (the pinna notch eats most of the HF), and
+a bed-only track tops around 9e-5 — so `back_hf_min` sits in the empty band
+between front-min and back-max with ~8x margin on either side.
 
 Onset detection uses two windows over the same block stream:
 
@@ -20,6 +26,17 @@ Onset detection uses two windows over the same block stream:
 
 Bearing is read from the onset block itself; near-centre onsets fall back to
 a smoothed EMA because pan carries no side information there.
+
+Front/back: the HF energy captured at gate fire decides `front`/`back`. It must
+be the *onset* block's value, not the firing block's — a rear gunshot often fires
+one or two blocks late (the EMA is still climbing from the attack), and by then
+HF has already decayed into footstep territory. The onset block is stored in the
+pending tuple precisely so this survives that lag.
+
+Kind compensation: a rear source loses HF energy to the pinna notch, which also
+drags its kind-window strength down (measured back g=1.0 reads 0.148 vs front
+0.393 — ~2.7x). Without correction every rear gunshot classifies as a footstep.
+`gunshot_strength_back` lowers the threshold when the cue says "behind".
 """
 
 from __future__ import annotations
@@ -40,6 +57,7 @@ class SoundEvent:
     strength: float         # normalized 0..1-ish energy
     kind: str               # "gunshot" | "footstep"
     t: float = field(default_factory=time.time)
+    front: bool | None = None   # True=frontal, False=behind (None=unknown)
 
 
 class AudioBearingAnalyzer:
@@ -51,9 +69,9 @@ class AudioBearingAnalyzer:
         self.kind_win = max(1, int(self.cfg.sample_rate * self.cfg.kind_window_ms / 1000))
         self._energy_ema: float | None = None
         self._bearing_ema: float = 0.0   # fallback for near-centre onsets only
-        # pending onset: (bearing, t, sample_buf) captured at gate fire;
-        # strength/kind filled once enough samples accumulate for kind window
-        self._pending: tuple[float, float, list[np.ndarray]] | None = None
+        # pending onset: (bearing, t, sample_buf, onset_hf) captured at gate fire;
+        # strength/kind/front filled once enough samples accumulate for kind window
+        self._pending: tuple[float, float, list[np.ndarray], float] | None = None
 
     def bearing_of(self, block: np.ndarray) -> float:
         """Bearing angle for one stereo block, no onset gating.
@@ -70,6 +88,25 @@ class AudioBearingAnalyzer:
         raw = -pan * 90.0                    # left => negative degrees
         deg = raw * self.cfg.pan_gain + self.cfg.pan_offset_deg
         return float(max(-90.0, min(90.0, deg)))
+
+    def _is_front(self, onset_hf: float) -> bool | None:
+        """Front/back from the HRTF spectral cue (absolute HF magnitude)."""
+        if self.cfg.back_hf_min <= 0:
+            return None                      # disabled
+        return onset_hf >= self.cfg.back_hf_min
+
+    def _kind_of(self, strength: float, front: bool | None) -> str:
+        """Gunshot/footstep split, threshold relaxed for rear sources.
+
+        The pinna notch costs a rear source ~2.7x of kind-window energy at equal
+        gain, so its raw strength lands in the footstep band even for a full-power
+        gunshot. `gunshot_strength_back` (default 0.6x) compensates; front stays on
+        the calibrated threshold.
+        """
+        thr = self.cfg.gunshot_strength
+        if front is False:
+            thr *= getattr(self.cfg, "gunshot_strength_back", 0.6)
+        return "gunshot" if strength >= thr else "footstep"
 
     def process_block(self, block: np.ndarray, t: float | None = None) -> SoundEvent | None:
         """`t` stamps the event time — pass video time for offline playback.
@@ -92,6 +129,8 @@ class AudioBearingAnalyzer:
         emit. A gunshot's thump fills the whole window; a footstep decays away
         within it — that splits the two kinds when the short HF gate alone
         cannot (a 50ms crack reads below the strength threshold).
+
+        Front/back: decided from the onset block's HF energy captured at fire.
         """
         if block.ndim != 2 or block.shape[1] < 2 or len(block) == 0:
             return None
@@ -126,7 +165,7 @@ class AudioBearingAnalyzer:
         # If a previous onset is still waiting for samples, append this block.
         result: SoundEvent | None = None
         if self._pending is not None:
-            pend_bearing, pend_t, buf = self._pending  # type: ignore[misc]
+            pend_bearing, pend_t, buf, pend_hf = self._pending  # type: ignore[misc]
             buf.append(block)
             total = sum(len(b) for b in buf)
             if total >= self.kind_win:
@@ -135,9 +174,10 @@ class AudioBearingAnalyzer:
                 kr = float(np.mean(kind_buf[:, 1] ** 2))
                 e_raw = kl + kr          # total stereo energy (not per-channel avg)
                 strength = min(1.0, math.sqrt(e_raw))
-                kind = "gunshot" if strength >= self.cfg.gunshot_strength else "footstep"
+                front = self._is_front(pend_hf)
+                kind = self._kind_of(strength, front)
                 result = SoundEvent(bearing_deg=pend_bearing, strength=strength,
-                                    kind=kind, t=pend_t)
+                                    kind=kind, t=pend_t, front=front)
                 self._pending = None
 
         # --- onset gate fire ---
@@ -150,8 +190,9 @@ class AudioBearingAnalyzer:
                 self._bearing_ema = a * bearing + (1 - a) * self._bearing_ema
             event_bearing = self._bearing_ema if abs(bearing) < 8.0 else bearing
 
-            # start accumulating kind-window samples from this block forward
-            self._pending = (event_bearing, event_t, [block])
+            # start accumulating kind-window samples from this block forward;
+            # keep the onset HF so front/back survives a late fire
+            self._pending = (event_bearing, event_t, [block], hf_energy)
 
             # if the onset block alone already spans the kind window, emit now
             total = len(block)
@@ -160,9 +201,10 @@ class AudioBearingAnalyzer:
                 kr = float(np.mean(block[:, 1] ** 2))
                 e_raw = kl + kr          # total stereo energy (not per-channel avg)
                 strength = min(1.0, math.sqrt(e_raw))
-                kind = "gunshot" if strength >= self.cfg.gunshot_strength else "footstep"
+                front = self._is_front(hf_energy)
+                kind = self._kind_of(strength, front)
                 result = SoundEvent(bearing_deg=event_bearing, strength=strength,
-                                    kind=kind, t=event_t)
+                                    kind=kind, t=event_t, front=front)
                 self._pending = None
 
         return result

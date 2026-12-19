@@ -6,9 +6,20 @@ drifts UP relative to its recent baseline (the classic "gun climbs" pattern),
 pull the mouse DOWN proportionally. Works with any gun without a spray-pattern
 database because it reacts to observed drift, not a preset curve.
 
-v2: per-weapon spray patterns (M416/AKM/Beryl M762...) applied as open-loop
-compensation curves synced to trigger time, blended with the closed-loop
-drift tracker above.
+v2: per-weapon spray patterns applied as an open-loop compensation curve synced
+to trigger time, blended with the closed-loop drift tracker above:
+
+    pull = (1 - blend) * closed_loop + blend * open_loop(shot_no)
+
+The shot counter advances on each firing rising edge (one tap = one shot at
+typical PUBG fire rates), so a burst walks down the weapon's curve while the
+closed loop keeps correcting whatever the curve misses. `spray_blend` trades
+curve confidence against drift feedback; 0 = pure v1, 1 = pure open loop.
+
+Pattern values are px/tick at 60fps — PUBG's recoil is roughly linear in time
+per shot for the first ~10 shots then plateaus/sideways-drifts; these curves
+encode that shape per weapon (M416 gentle S, AKM steep climb, Beryl M762
+steepest with a late kick). Tune against real footage before trusting them.
 
 Input: mouse control is injected via Windows SendInput / Interop (see README);
 this module only decides *how much* to pull per tick.
@@ -23,23 +34,58 @@ from dataclasses import dataclass, field
 import numpy as np
 
 
+# ------------------------------------------------------------- spray patterns ---
+
+def _curve(peak: float, shots: int = 30, rise: int = 8) -> list[float]:
+    """Synthesize a px/tick curve: linear ramp over `rise` shots to `peak`,
+    then hold with slight decay (recoil plateaus as the pattern settles)."""
+    out: list[float] = []
+    for i in range(shots):
+        if i < rise:
+            v = peak * (i + 1) / rise
+        else:
+            # gentle settle after the ramp: -2% per shot, floor at 60% of peak
+            v = max(peak * 0.6, peak * (1.0 - 0.02 * (i - rise)))
+        out.append(round(v, 2))
+    return out
+
+
+#: px/tick @60fps per shot index. M416: moderate climb, easy to control.
+SPRAY_M416 = _curve(peak=3.2)
+#: AKM: steeper early climb (7.62 kick), settles harder.
+SPRAY_AKM = _curve(peak=4.6, rise=6)
+#: Beryl M762: highest rate + steep climb with a late sideways-ish kick.
+SPRAY_BERYL762 = _curve(peak=5.2, rise=5)
+
+SPRAY_PATTERNS: dict[str, list[float]] = {
+    "none": [],
+    "m416": SPRAY_M416,
+    "akm": SPRAY_AKM,
+    "beryl762": SPRAY_BERYL762,
+}
+
+
 @dataclass
 class RecoilState:
     firing: bool = False
     baseline_y: float | None = None     # EMA of crosshair-region centroid y
     pull_px: float = 0.0                # accumulated downward pull for this tick
     last_fire_t: float = 0.0
+    shot_idx: int = 0                   # open-loop spray curve position
 
 
 class RecoilCompensator:
     """Feed center-crop frames + firing flag; get pixels-to-pull-down."""
 
     def __init__(self, crop_frac: float = 0.12, ema_alpha: float = 0.3,
-                 max_pull_per_tick: float = 6.0, deadzone_px: float = 2.0):
+                 max_pull_per_tick: float = 6.0, deadzone_px: float = 2.0,
+                 spray_pattern: str = "none", spray_blend: float = 0.5):
         self.crop_frac = crop_frac      # center crop as fraction of frame size
         self.ema_alpha = ema_alpha
         self.max_pull = max_pull_per_tick
         self.deadzone = deadzone_px
+        self.spray = SPRAY_PATTERNS.get(spray_pattern, [])
+        self.blend = float(np.clip(spray_blend, 0.0, 1.0)) if self.spray else 0.0
         self.st = RecoilState()
 
     def _crosshair_y(self, frame_bgr: np.ndarray) -> float | None:
@@ -63,6 +109,13 @@ class RecoilCompensator:
             return None
         return float(np.mean(ys)) + (cy - ch)   # back to full-frame coords
 
+    def _open_loop(self) -> float:
+        """px/tick from the weapon curve at the current shot index."""
+        if not self.spray or self.blend <= 0.0:
+            return 0.0
+        i = min(self.st.shot_idx, len(self.spray) - 1)
+        return self.spray[i] * self.blend
+
     def update(self, frame_bgr: np.ndarray, firing: bool) -> float:
         """Returns pixels to pull the mouse DOWN this tick."""
         st = self.st
@@ -70,25 +123,40 @@ class RecoilCompensator:
 
         if not firing:
             # reset while not shooting; re-baseline when fire resumes
+            was_firing = st.firing
             st.firing = False
             st.baseline_y = None
             st.pull_px = 0.0
+            if was_firing:
+                st.shot_idx = 0          # next burst restarts the curve
             return 0.0
 
+        # rising edge => one more shot down the spray curve
+        if not st.firing:
+            st.shot_idx += 1
         st.firing = True
         st.last_fire_t = time.time()
+
+        open_loop = self._open_loop()
+
         if y is None:
-            return st.pull_px
+            return max(st.pull_px, open_loop)
 
         if st.baseline_y is None:
             st.baseline_y = y
-            return 0.0
+            # first tick of a burst still gets the curve's pull
+            st.pull_px = open_loop
+            return st.pull_px
 
         # drift = how far the aim point moved UP vs baseline (up => pull down)
         drift = st.baseline_y - y
         a = self.ema_alpha
-        st.pull_px = max(0.0, min(self.max_pull,
-                                  a * abs(drift) if drift > 0 else 0.0))
+        closed = max(0.0, min(self.max_pull,
+                              a * abs(drift) if drift > 0 else 0.0))
+
+        # blend: curve carries the known part, drift corrects the rest
+        st.pull_px = (1.0 - self.blend) * closed + open_loop
+        st.pull_px = min(st.pull_px, self.max_pull)
 
         # slow baseline follow so sustained climb keeps producing pull
         st.baseline_y = (1 - 0.02) * st.baseline_y + 0.02 * y
