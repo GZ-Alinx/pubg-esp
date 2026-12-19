@@ -260,6 +260,31 @@ class ControlPanel:
                                       command=lambda v: setattr(self.cfg, 'track_smoothing', v))
         self.sl_track_smooth.pack(fill=tk.X, padx=16, pady=4)
 
+        SectionHeader(f, "显示样式").pack(fill=tk.X, padx=16, pady=(12, 4))
+
+        style_options = ["box", "skeleton", "hidden"]
+        style_labels = {"box": "方框模式（四角描边）", "skeleton": "骨骼模式（人形骨架线）", "hidden": "隐形模式（不画，只给瞄准/压枪用数据）"}
+
+        self.dd_overlay_style = Dropdown(
+            f, "目标显示样式（选一种画在敌人身上的效果）", style_options,
+            default=self.cfg.overlay_style if hasattr(self.cfg, 'overlay_style') else "box",
+            command=lambda v: setattr(self.cfg, 'overlay_style', v))
+        # Patch the display text to show Chinese labels while storing English keys
+        self.dd_overlay_style.combo['values'] = [style_labels[s] for s in style_options]
+        current_label = style_labels.get(self.dd_overlay_style.var.get(), "方框模式（四角描边）")
+        self.dd_overlay_style.var.set(current_label)
+
+        def _on_style_change(selected: str):
+            # Map Chinese label back to English key
+            for k, v in style_labels.items():
+                if selected == v:
+                    setattr(self.cfg, 'overlay_style', k)
+                    return
+            setattr(self.cfg, 'overlay_style', selected)
+
+        self.dd_overlay_style.combo.bind("<<ComboboxSelected>>", lambda e: _on_style_change(self.dd_overlay_style.get()))
+        self.dd_overlay_style.pack(fill=tk.X, padx=16, pady=4)
+
     def _build_audio_tab(self, nb):
         f = tk.Frame(nb, bg=BG_CARD)
         nb.add(f, text=" 声音方位 ")
@@ -642,7 +667,7 @@ class ControlPanel:
                            "track_smoothing", "onset_ratio", "min_energy_floor",
                            "gunshot_strength", "gunshot_strength_back", "back_hf_min",
                            "pan_gain", "pan_offset_deg", "smoothing_alpha",
-                           "spray_pattern", "spray_blend"):
+                           "spray_pattern", "spray_blend", "overlay_style"):
             if hasattr(new_cfg, field_name):
                 setattr(self.cfg, field_name, getattr(new_cfg, field_name))
         # Sync GUI widgets
@@ -662,6 +687,9 @@ class ControlPanel:
         self.sl_smooth_alpha.set(self.cfg.smoothing_alpha)
         self.dd_spray.set(self.cfg.spray_pattern)
         self.sl_spray_blend.set(self.cfg.spray_blend)
+        # Sync overlay style dropdown (Chinese label)
+        style_labels = {"box": "方框模式（四角描边）", "skeleton": "骨骼模式（人形骨架线）", "hidden": "隐形模式（不画，只给瞄准/压枪用数据）"}
+        self.dd_overlay_style.var.set(style_labels.get(self.cfg.overlay_style, "方框模式（四角描边）"))
 
     def _delete_profile(self):
         sel = self.profile_listbox.curselection()

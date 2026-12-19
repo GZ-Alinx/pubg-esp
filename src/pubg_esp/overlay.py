@@ -108,14 +108,91 @@ def draw_bearing_arrows(img: np.ndarray, events: Sequence[SoundEvent],
                         0.5, (160, 160, 160), 1, cv2.LINE_AA)
 
 
+def draw_skeleton(img: np.ndarray, d: Detection, cfg: Config) -> None:
+    """Human skeleton ESP — proportional keypoints from detection box.
+
+    Keypoints (fractions of box height/width):
+      head(0.12h), neck(0.18h), L/R shoulder(0.22h ±0.15w),
+      L/R elbow(0.40h ±0.22w), L/R hand(0.55h ±0.28w),
+      hip(0.55h center), L/R knee(0.75h ±0.10w), L/R foot(0.95h ±0.12w)
+
+    Bones: head→neck, neck→shoulders, shoulders→elbows→hands,
+           neck→hip (spine), hip→knees→feet.
+    """
+    x1, y1, x2, y2 = d.x1, d.y1, d.x2, d.y2
+    w, h = x2 - x1, y2 - y1
+    cx = (x1 + x2) // 2
+    col = cfg.skeleton_color
+    t = max(1, cfg.outline_thickness - 1)
+
+    def pt(fy: float, fx_off: float = 0.0) -> tuple[int, int]:
+        """Point at fraction fy of height, offset by fx_off * width from center."""
+        return (int(cx + fx_off * w), int(y1 + fy * h))
+
+    # --- keypoints ---
+    head   = pt(0.12)
+    neck   = pt(0.18)
+    l_sh   = pt(0.22, -0.15)
+    r_sh   = pt(0.22,  0.15)
+    l_elb  = pt(0.40, -0.22)
+    r_elb  = pt(0.40,  0.22)
+    l_hand = pt(0.55, -0.28)
+    r_hand = pt(0.55,  0.28)
+    hip    = pt(0.55)
+    l_knee = pt(0.75, -0.10)
+    r_knee = pt(0.75,  0.10)
+    l_foot = pt(0.95, -0.12)
+    r_foot = pt(0.95,  0.12)
+
+    # --- bones (lines) ---
+    bones = [
+        (head, neck),           # head → neck
+        (neck, l_sh), (neck, r_sh),   # neck → shoulders
+        (l_sh, l_elb), (r_sh, r_elb),  # shoulder → elbow
+        (l_elb, l_hand), (r_elb, r_hand),  # elbow → hand
+        (neck, hip),            # spine
+        (hip, l_knee), (hip, r_knee),   # hip → knee
+        (l_knee, l_foot), (r_knee, r_foot),  # knee → foot
+    ]
+
+    for a, b in bones:
+        cv2.line(img, a, b, col, t, cv2.LINE_AA)
+
+    # --- joint dots (small circles at each keypoint) ---
+    joints = [head, neck, l_sh, r_sh, l_elb, r_elb,
+              l_hand, r_hand, hip, l_knee, r_knee, l_foot, r_foot]
+    for jx, jy in joints:
+        cv2.circle(img, (jx, jy), max(2, t + 1), col, -1)
+
+    # distance label (same as box mode)
+    if h > 0:
+        dist_m = max(1.0, int(35000.0 / h))
+        cv2.putText(img, f"{dist_m}m", (x1 + 4, y1 - 6),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.45, col, 1, cv2.LINE_AA)
+
+
 def draw_frame(frame: np.ndarray, dets: Iterable[Detection],
                events: Sequence[SoundEvent] = (), cfg: Config | None = None,
                now: float | None = None) -> np.ndarray:
-    """Annotated copy of one frame. `now` = clock for arrow fade (video time)."""
+    """Annotated copy of one frame. `now` = clock for arrow fade (video time).
+
+    Overlay style is controlled by ``cfg.overlay_style``:
+      * "box"      — corner-accent ESP boxes (default)
+      * "skeleton" — human bone lines from detection box proportions
+      * "hidden"   — no visual overlay on targets (data only, for aim/recoil)
+    """
     cfg = cfg or Config()
     img = frame.copy()
-    for d in dets:
-        draw_esp_box(img, d, cfg)
+
+    style = getattr(cfg, 'overlay_style', 'box')
+    if style != 'hidden':
+        for d in dets:
+            if style == 'skeleton':
+                draw_skeleton(img, d, cfg)
+            else:
+                draw_esp_box(img, d, cfg)
+
+    # bearing arrows always drawn (independent of overlay_style)
     if events:
         draw_bearing_arrows(img, events, cfg, now=now)
     return img
