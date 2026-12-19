@@ -133,22 +133,51 @@ class Dropdown(tk.Frame):
 
 
 class CheckRow(tk.Frame):
-    """Checkbox with label."""
+    """Toggle-style checkbox: green ✓ when on, red ✗ when off."""
 
     def __init__(self, parent, label: str, default: bool = False,
                  command: Callable | None = None, **kwargs):
         super().__init__(parent, bg=BG_CARD, **kwargs)
         self.command = command
         self.var = tk.BooleanVar(value=default)
-        cb = ttk.Checkbutton(self, text=label, variable=self.var,
-                             command=lambda: command(self.get()) if command else None)
-        cb.pack(anchor=tk.W)
+
+        # Indicator dot + label as clickable button
+        self._indicator = tk.Label(self, text="✓" if default else "✗",
+                                   fg=GREEN if default else RED, bg=BG_CARD,
+                                   font=("Menlo", 12, "bold"), width=2)
+        self._indicator.pack(side=tk.LEFT)
+
+        self._label = tk.Label(self, text=label, font=FONT_CN,
+                               fg=TEXT_W if default else TEXT_D, bg=BG_CARD)
+        self._label.pack(side=tk.LEFT)
+
+        # Click anywhere to toggle
+        for w in (self, self._indicator, self._label):
+            w.bind("<Button-1>", lambda e: self._toggle())
+
+    def _toggle(self):
+        new_val = not self.var.get()
+        self.var.set(new_val)
+        if new_val:
+            self._indicator.config(text="✓", fg=GREEN)
+            self._label.config(fg=TEXT_W)
+        else:
+            self._indicator.config(text="✗", fg=RED)
+            self._label.config(fg=TEXT_D)
+        if self.command:
+            self.command(self.get())
 
     def get(self) -> bool:
         return self.var.get()
 
     def set(self, v: bool):
         self.var.set(v)
+        if v:
+            self._indicator.config(text="✓", fg=GREEN)
+            self._label.config(fg=TEXT_W)
+        else:
+            self._indicator.config(text="✗", fg=RED)
+            self._label.config(fg=TEXT_D)
 
 
 class SectionHeader(tk.Frame):
