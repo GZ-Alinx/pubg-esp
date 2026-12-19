@@ -1,6 +1,6 @@
 [project]
 name = "pubg-esp"
-version = "0.3.0"
+version = "0.1.0"
 description = "PUBG vision ESP: YOLO person detection, sound bearing, aim assist, recoil compensation, weapon auto-detect + GUI control panel"
 requires-python = ">=3.11"
 dependencies = [
