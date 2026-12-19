@@ -6,6 +6,9 @@ on:
       - "v*"
   workflow_dispatch:  # manual trigger from Actions tab
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: windows-latest
