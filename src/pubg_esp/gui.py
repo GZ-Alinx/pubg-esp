@@ -591,7 +591,7 @@ class ControlPanel:
         self.chk_recoil_on.pack(side=tk.LEFT, padx=(0, 20))
 
         # Preview toggle
-        self.chk_preview = CheckRow(inner, "预览窗口", default=True)
+        self.chk_preview = CheckRow(inner, "调试窗口", default=True)
         self.chk_preview.pack(side=tk.LEFT)
 
     # === Actions =============================================================
