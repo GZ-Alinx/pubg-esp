@@ -546,12 +546,8 @@ class ControlPanel:
                                    cursor="hand2", state=tk.DISABLED, command=self._stop)
         self.btn_stop.pack(side=tk.LEFT, padx=(0, 20))
 
-        # Source selector
-        tk.Label(inner, text="来源:", font=FONT_CN, fg=TEXT_G,
-                 bg=BG_CARD).pack(side=tk.LEFT, padx=(0, 4))
-        self.dd_source = Dropdown(inner, "", ["screen", "video", "image"],
-                                  default="screen")
-        self.dd_source.pack(side=tk.LEFT, padx=(0, 12))
+        # Source: always screen capture (no selector needed)
+        self._source = "screen"
 
         # Audio toggle
         self.chk_audio_on = CheckRow(inner, "音频", default=False)
@@ -599,7 +595,7 @@ class ControlPanel:
 
             # Build a Namespace from current GUI state
             ns = argparse.Namespace(
-                source=self.dd_source.get(),
+                source="screen",
                 image=None,
                 video=None,
                 monitor=1,
@@ -627,23 +623,7 @@ class ControlPanel:
                 save=None,
             )
 
-            # Validate source
-            if ns.source == "video":
-                path = filedialog.askopenfilename(
-                    title="选择视频文件",
-                    filetypes=[("视频文件", "*.mp4 *.avi *.mkv"), ("所有", "*.*")])
-                if not path:
-                    self._stop()
-                    return
-                ns.video = path
-            elif ns.source == "image":
-                path = filedialog.askopenfilename(
-                    title="选择图片",
-                    filetypes=[("图片", "*.jpg *.png *.bmp"), ("所有", "*.*")])
-                if not path:
-                    self._stop()
-                    return
-                ns.image = path
+            # Source is always screen — no file dialog needed
 
             pipeline_run(self.cfg, ns)
         except Exception as e:
@@ -696,7 +676,7 @@ class ControlPanel:
         data = config_to_dict(self.cfg)
         # Add GUI-specific fields
         data.update({
-            "source": self.dd_source.get(),
+            "source": "screen",
             "audio": self.chk_audio_on.get(),
             "aim": self.chk_aim_on.get(),
             "recoil": self.chk_recoil_on.get(),
