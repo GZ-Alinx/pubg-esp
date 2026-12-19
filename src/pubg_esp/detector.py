@@ -1,0 +1,96 @@
+"""YOLO wrapper: screen frame -> person detections."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+import numpy as np
+
+from .config import Config
+
+
+@dataclass
+class Detection:
+    x1: int
+    y1: int
+    x2: int
+    y2: int
+    conf: float
+    cls_id: int = 0
+    tid: int | None = None             # assigned by the simple tracker
+
+    @property
+    def center(self) -> tuple[int, int]:
+        return (self.x1 + self.x2) // 2, (self.y1 + self.y2) // 2
+
+    @property
+    def width(self) -> int:
+        return self.x2 - self.x1
+
+    @property
+    def height(self) -> int:
+        return self.y2 - self.y1
+
+
+class PlayerDetector:
+    """Runs YOLO on BGR frames and keeps only person-class boxes."""
+
+    def __init__(self, cfg: Config | None = None):
+        from ultralytics import YOLO  # heavy import, kept lazy for tests
+
+        self.cfg = cfg or Config()
+        self.model = YOLO(self.cfg.model)
+        self._next_tid = 1
+        self._last_boxes: list[Detection] = []
+
+    @property
+    def names(self) -> dict[int, str]:
+        return self.model.names
+
+    def detect(self, frame_bgr: np.ndarray) -> list[Detection]:
+        res = self.model.predict(
+            frame_bgr,
+            conf=self.cfg.conf,
+            iou=self.cfg.iou,
+            imgsz=self.cfg.imgsz,
+            device=self.cfg.device,
+            verbose=False,
+        )[0]
+
+        dets: list[Detection] = []
+        for b in res.boxes:
+            cid = int(b.cls.item())
+            if cid not in self.cfg.person_class_ids:
+                continue
+            x1, y1, x2, y2 = (int(v) for v in b.xyxy[0].tolist())
+            dets.append(Detection(x1, y1, x2, y2, float(b.conf.item()), cid))
+
+        self._assign_ids(dets)
+        self._last_boxes = dets
+        return dets
+
+    # --- tiny centroid tracker so boxes/arrows don't flicker between frames ---
+
+    def _assign_ids(self, dets: list[Detection]) -> None:
+        if not self._last_boxes:
+            for d in dets:
+                d.tid = self._next_tid
+                self._next_tid += 1
+            return
+        used: set[int] = set()
+        for d in dets:
+            best, best_dist = None, 90.0  # px gate on center distance
+            cx, cy = d.center
+            for old in self._last_boxes:
+                if old.tid is None or old.tid in used:
+                    continue
+                ox, oy = old.center
+                dist = ((cx - ox) ** 2 + (cy - oy) ** 2) ** 0.5
+                if dist < best_dist:
+                    best, best_dist = old, dist
+            if best is not None:
+                d.tid = best.tid
+                used.add(best.tid)
+            else:
+                d.tid = self._next_tid
+                self._next_tid += 1

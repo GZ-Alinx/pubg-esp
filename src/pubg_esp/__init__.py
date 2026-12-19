@@ -1,0 +1,28 @@
+"""pubg-esp: YOLO vision ESP + stereo sound bearing overlay for PUBG."""
+
+__version__ = "0.1.0"
+
+from .config import Config
+from .detector import Detection, PlayerDetector
+from .audio_bearing import AudioBearingAnalyzer, SoundEvent
+
+__all__ = [
+    "Config",
+    "Detection",
+    "PlayerDetector",
+    "AudioBearingAnalyzer",
+    "SoundEvent",
+    "AimController",
+    "AimConfig",
+    "RecoilCompensator",
+]
+
+
+def __getattr__(name: str):  # lazy heavy imports
+    if name in ("AimController", "AimConfig"):
+        from .aim import AimController, AimConfig
+        return {"AimController": AimController, "AimConfig": AimConfig}[name]
+    if name == "RecoilCompensator":
+        from .recoil import RecoilCompensator
+        return RecoilCompensator
+    raise AttributeError(name)

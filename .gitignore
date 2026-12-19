@@ -1,0 +1,9 @@
+.venv/
+__pycache__/
+*.pyc
+*.pt
+scripts/bus.jpg
+scripts/detect_out.jpg
+out.jpg
+.DS_Store
+uv.lockout_pipeline.jpg
