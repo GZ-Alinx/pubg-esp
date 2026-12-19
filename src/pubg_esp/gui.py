@@ -49,19 +49,19 @@ else:
 
 # --- Theme constants ---------------------------------------------------------
 
-BG_DARK    = "#1e1b18"
-BG_CARD    = "#272320"
-BG_TAB     = "#2d2926"
-BG_TAB_ACT = "#353028"
-ACCENT     = "#f0a830"
-ACCENT_DIM = "#b48c3c"
-TEXT_W     = "#e8e4e0"
-TEXT_G     = "#9e9890"
-TEXT_D     = "#6e6860"
-GREEN      = "#50be64"
-RED        = "#464bd2"
-BORDER     = "#3a352f"
-SLIDER_BG  = "#3d3832"
+BG_DARK    = "#181b20"   # deep blue-black background
+BG_CARD    = "#1e2228"   # card / panel surface
+BG_TAB     = "#252a32"   # tab bar background
+BG_TAB_ACT = "#2c3440"   # active/selected tab
+ACCENT     = "#4ea8f7"   # cool blue accent (sections, highlights)
+ACCENT_DIM = "#36709e"   # dimmed accent for selections
+TEXT_W     = "#e4e8ee"   # primary text (cool white)
+TEXT_G     = "#8b95a5"   # secondary / muted text
+TEXT_D     = "#5c6575"   # tertiary / disabled text
+GREEN      = "#3dd68c"   # start button, status active dot
+RED        = "#f06050"   # stop button
+BORDER     = "#2e3540"   # subtle separators
+SLIDER_BG  = "#2a3040"   # slider trough
 
 
 # --- Custom styled widgets ---------------------------------------------------
@@ -188,23 +188,28 @@ class ControlPanel:
         style = ttk.Style(self.root)
         style.theme_use("clam")
 
-        # Notebook (tabs) — slightly larger padding, subtle bottom border on selected
+        # Notebook (tabs)
         style.configure("Dark.TNotebook", background=BG_DARK, borderwidth=0)
         style.configure("Dark.TNotebook.Tab", background=BG_TAB, foreground=TEXT_G,
-                        padding=[18, 10], font=FONT_CN_BOLD)
+                        padding=[18, 10], font=FONT_CN_BOLD, borderwidth=0)
         style.map("Dark.TNotebook.Tab",
                   background=[("selected", BG_TAB_ACT)],
                   foreground=[("selected", ACCENT)])
 
         # Combobox
-        style.configure("TCombobox", fieldbackground=BG_CARD, background=BG_CARD,
-                        foreground=TEXT_W, arrowcolor=TEXT_G, borderwidth=1)
+        style.configure("TCombobox", fieldbackground=BG_CARD, background=BG_TAB,
+                        foreground=TEXT_W, arrowcolor=ACCENT, borderwidth=1,
+                        lightcolor=BG_CARD, darkcolor=BG_CARD)
+        style.map("TCombobox",
+                  fieldbackground=[("readonly", BG_CARD)],
+                  selectbackground=[("readonly", ACCENT_DIM)])
 
         # Scale (slider track + thumb)
         style.configure("Horizontal.TScale", background=BG_CARD,
-                        troughcolor=SLIDER_BG, borderwidth=0)
+                        troughcolor=SLIDER_BG, borderwidth=0,
+                        lightcolor=ACCENT, darkcolor=ACCENT)
         style.map("Horizontal.TScale.Traveler",
-                  background=[("active", ACCENT), ("pressed", ACCENT)],
+                  background=[("active", ACCENT), ("pressed", "#6dc0ff")],
                   bordercolor=[("!active", BG_CARD)])
 
         # Checkbutton styling
@@ -225,9 +230,12 @@ class ControlPanel:
         tk.Label(title_bar, text="控制面板 v0.3", fg=TEXT_D, bg=BG_DARK,
                  font=FONT_CN).pack(side=tk.LEFT, padx=(4, 0))
 
+        # --- Bottom bar (pack FIRST so it stays visible) ---
+        self._build_bottom_bar()
+
         # --- Main layout: left (tabs) + right (status panel) ---
         main = tk.Frame(self.root, bg=BG_DARK)
-        main.pack(fill=tk.BOTH, expand=True, padx=12, pady=8)
+        main.pack(fill=tk.BOTH, expand=True, padx=12, pady=(8, 4))
 
         left = tk.Frame(main, bg=BG_DARK)
         left.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
@@ -248,9 +256,6 @@ class ControlPanel:
         # --- Right panel: status + profiles ---
         self._build_status_panel(right)
         self._build_profile_panel(right)
-
-        # --- Bottom bar ---
-        self._build_bottom_bar()
 
     # === Tab builders ========================================================
 
@@ -488,9 +493,11 @@ class ControlPanel:
 
         self.profile_listbox = tk.Listbox(lb_frame, bg=BG_TAB, fg=TEXT_G,
                                           selectbackground=ACCENT_DIM,
-                                          selectforeground=TEXT_W,
+                                          selectforeground="#ffffff",
                                           font=FONT_CN, borderwidth=0,
-                                          activestyle="none")
+                                          activestyle="none",
+                                          highlightthickness=1,
+                                          highlightbackground=BORDER)
         self.profile_listbox.pack(fill=tk.BOTH, expand=True)
 
         btn_row = tk.Frame(frame, bg=BG_CARD)
@@ -514,20 +521,29 @@ class ControlPanel:
         inner = tk.Frame(bar, bg=BG_CARD)
         inner.pack(fill=tk.X, padx=20, pady=10)
 
-        # Start button
-        self.btn_start = tk.Button(inner, text="▶ 启动", font=("Menlo", 13, "bold"),
-                                   bg=GREEN, fg="white", activebackground="#45a858",
-                                   activeforeground="white", relief=tk.FLAT,
-                                   highlightthickness=0, padx=24, pady=8, cursor="hand2",
-                                   command=self._start)
+        # Start button (ttk style to bypass macOS native theme)
+        style = ttk.Style(self.root)
+        style.configure("Start.TButton", background="#1a7a45", foreground="#ffffff",
+                        font=("Menlo", 13, "bold"), padding=[24, 8], borderwidth=0)
+        style.map("Start.TButton",
+                  background=[("!disabled", "#1a7a45"), ("active", "#22964f"),
+                              ("disabled", "#2a3040")],
+                  foreground=[("!disabled", "#ffffff"), ("disabled", TEXT_D)])
+
+        style.configure("Stop.TButton", background="#8b2a2a", foreground="#ffffff",
+                        font=("Menlo", 13, "bold"), padding=[24, 8], borderwidth=0)
+        style.map("Stop.TButton",
+                  background=[("!disabled", "#8b2a2a"), ("active", "#b03636"),
+                              ("disabled", "#2a3040")],
+                  foreground=[("!disabled", "#ffffff"), ("disabled", TEXT_D)])
+
+        self.btn_start = ttk.Button(inner, text="▶ 启动", style="Start.TButton",
+                                    cursor="hand2", command=self._start)
         self.btn_start.pack(side=tk.LEFT, padx=(0, 10))
 
         # Stop button
-        self.btn_stop = tk.Button(inner, text="■ 停止", font=("Menlo", 13, "bold"),
-                                  bg=RED, fg="white", activebackground="#3a3eb8",
-                                  activeforeground="white", relief=tk.FLAT,
-                                  highlightthickness=0, padx=24, pady=8, cursor="hand2",
-                                  state=tk.DISABLED, command=self._stop)
+        self.btn_stop = ttk.Button(inner, text="■ 停止", style="Stop.TButton",
+                                   cursor="hand2", state=tk.DISABLED, command=self._stop)
         self.btn_stop.pack(side=tk.LEFT, padx=(0, 20))
 
         # Source selector
