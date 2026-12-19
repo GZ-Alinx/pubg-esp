@@ -15,6 +15,7 @@ if _is_frozen():
     # PyInstaller exe: launch GUI control panel
     from pubg_esp.gui import ControlPanel
     cp = ControlPanel()
+    cp.run()
 else:
     # Normal module execution
     from pubg_esp.pipeline import main
