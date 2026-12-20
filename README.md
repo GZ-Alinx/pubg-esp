@@ -117,17 +117,27 @@ git push origin main --tags
 
 或者去 GitHub → Actions → "Build Windows EXE" → Run workflow 手动触发。
 
-### 方法二：本地打包
+### 方法二：一键打包脚本（推荐）
 
-在 **Windows** 机器上执行：
+下载源码包解压后，**双击 `build.bat`** 即可全自动完成：
+
+1. 检查 Python 环境
+2. 创建虚拟环境 `.venv_build/`
+3. 安装全部依赖 + PyInstaller
+4. 执行打包
+
+产出在 `dist\AIPUBG.exe`（约 260MB，包含模型和所有依赖）。
+
+> **前提：** Windows 上已装 Python 3.11+（勾选 Add to PATH）
+
+### 方法三：手动打包
 
 ```cmd
-pip install pyinstaller torch torchvision ultralytics opencv-python mss numpy sounddevice pillow dxcam
-pip install -e .
+python -m venv .venv_build
+.venv_build\Scripts\activate
+pip install -e ".[windows]" pyinstaller
 python build_windows.py
 ```
-
-输出在 `dist/AIPUBG.exe`（约 1.5～2GB，包含模型和所有依赖）。
 
 ---
 
