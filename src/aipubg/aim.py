@@ -159,6 +159,7 @@ class MouseInjector:
                 _fields_ = [("mi", MOUSEINPUT)]
 
             self._ctypes = ctypes
+            self._byref = byref
             self._user32 = ctypes.windll.user32
             self._INPUT, self._MOUSEINPUT = INPUT, MOUSEINPUT
         except Exception:
@@ -173,7 +174,7 @@ class MouseInjector:
         mi = self._MOUSEINPUT(dx, dy, 0, 0x0001, 0, None)  # MOUSEEVENTF_MOVE
         inp = self._INPUT()
         inp.mi = mi
-        self._user32.SendInput(1, byref(inp), self._ctypes.sizeof(self._INPUT))
+        self._user32.SendInput(1, self._byref(inp), self._ctypes.sizeof(self._INPUT))
 
 
 def calibrate_sens(frame_w: int, frame_h: int, known_px_move: float,

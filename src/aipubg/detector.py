@@ -23,6 +23,10 @@ class Detection:
     tid: int | None = None             # assigned by the simple tracker
 
     @property
+    def bbox(self) -> tuple[int, int, int, int]:
+        return (self.x1, self.y1, self.x2, self.y2)
+
+    @property
     def center(self) -> tuple[int, int]:
         return (self.x1 + self.x2) // 2, (self.y1 + self.y2) // 2
 
