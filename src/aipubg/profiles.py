@@ -128,6 +128,7 @@ def args_from_profile(data: dict) -> dict:
         "trigger_key": data.get("trigger_key"),
         "spray": data.get("spray_pattern", "none"),
         "spray_blend": data.get("spray_blend", 0.5),
+        "weapon_detect": data.get("weapon_detect", True),
         "preview": data.get("preview", True),
         "overlay": data.get("overlay", False),
         "headless": data.get("headless", False),

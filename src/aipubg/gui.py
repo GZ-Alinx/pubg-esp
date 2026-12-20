@@ -205,7 +205,7 @@ class ControlPanel:
 
         # Build window
         self.root = tk.Tk()
-        self.root.title("PUBG-ESP 控制面板")
+        self.root.title("AIPUBG 控制面板")
         self.root.geometry("960x720")
         self.root.configure(bg=BG_DARK)
         self.root.minsize(800, 600)
@@ -254,9 +254,10 @@ class ControlPanel:
         title_bar.pack(fill=tk.X, padx=16, pady=(8, 0))
         tk.Label(title_bar, text="●", fg=ACCENT, bg=BG_DARK,
                  font=("Menlo", 12)).pack(side=tk.LEFT)
-        tk.Label(title_bar, text=" PUBG-ESP ", fg=TEXT_W, bg=BG_DARK,
+        tk.Label(title_bar, text=" AIPUBG ", fg=TEXT_W, bg=BG_DARK,
                  font=FONT_CN_XL).pack(side=tk.LEFT)
-        tk.Label(title_bar, text="控制面板 v0.3", fg=TEXT_D, bg=BG_DARK,
+        from . import __version__ as _ver
+        tk.Label(title_bar, text=f"控制面板 v{_ver}", fg=TEXT_D, bg=BG_DARK,
                  font=FONT_CN).pack(side=tk.LEFT, padx=(4, 0))
 
         # --- Bottom bar (pack FIRST so it stays visible) ---
@@ -328,7 +329,8 @@ class ControlPanel:
         SectionHeader(f, "敌人身上画什么").pack(fill=tk.X, padx=16, pady=(14, 6))
 
         style_options = ["box", "skeleton", "hidden"]
-        style_labels = {"box": "方框（四角描边）", "skeleton": "骨骼线（人形骨架）", "hidden": "不画（只给瞄准和压枪用数据）"}
+        self._style_labels = {"box": "方框（四角描边）", "skeleton": "骨骼线（人形骨架）", "hidden": "不画（只给瞄准和压枪用数据）"}
+        style_labels = self._style_labels
 
         self.dd_overlay_style = Dropdown(
             f, "显示效果", style_options,
@@ -418,36 +420,43 @@ class ControlPanel:
         self.dd_strategy.combo.bind("<<ComboboxSelected>>", lambda e: _on_strategy_change(self.dd_strategy.get()))
         self.dd_strategy.pack(fill=tk.X, padx=16, pady=5)
 
-        self.sl_aim_ratio = Slider(f, "瞄哪个部位（0.35≈胸口，0.5≈腰）", 0.15, 0.60, 0.35,
-                                   command=None)
+        self.sl_aim_ratio = Slider(f, "瞄哪个部位（0.35≈胸口，0.5≈腰）", 0.15, 0.60,
+                                   getattr(self.cfg, 'aim_point_ratio', 0.35),
+                                   command=lambda v: setattr(self.cfg, 'aim_point_ratio', v))
         self.sl_aim_ratio.pack(fill=tk.X, padx=16, pady=5)
 
         SectionHeader(f, "鼠标速度标定").pack(fill=tk.X, padx=16, pady=(14, 6))
 
-        self.sl_sens_x = Slider(f, "水平方向（转得不够快就调大）", 0.1, 5.0, 1.0,
-                                command=None)
+        self.sl_sens_x = Slider(f, "水平方向（转得不够快就调大）", 0.1, 5.0,
+                                getattr(self.cfg, 'sens_x', 1.0),
+                                command=lambda v: setattr(self.cfg, 'sens_x', v))
         self.sl_sens_x.pack(fill=tk.X, padx=16, pady=5)
 
-        self.sl_sens_y = Slider(f, "垂直方向（压不住枪就调大）", 0.1, 5.0, 1.0,
-                                command=None)
+        self.sl_sens_y = Slider(f, "垂直方向（压不住枪就调大）", 0.1, 5.0,
+                                getattr(self.cfg, 'sens_y', 1.0),
+                                command=lambda v: setattr(self.cfg, 'sens_y', v))
         self.sl_sens_y.pack(fill=tk.X, padx=16, pady=5)
 
-        self.sl_scope_zoom = Slider(f, "开镜补偿系数（倍镜放大后目标变小，要补回来）", 0.8, 8.0, 1.0,
-                                    command=None)
+        self.sl_scope_zoom = Slider(f, "开镜补偿系数（倍镜放大后目标变小，要补回来）", 0.8, 8.0,
+                                    getattr(self.cfg, 'scope_zoom', 1.0),
+                                    command=lambda v: setattr(self.cfg, 'scope_zoom', v))
         self.sl_scope_zoom.pack(fill=tk.X, padx=16, pady=5)
 
         SectionHeader(f, "吸力控制").pack(fill=tk.X, padx=16, pady=(14, 6))
 
-        self.sl_aim_smooth = Slider(f, "跟枪丝滑度（越高越顺但反应慢半拍）", 0.1, 0.95, 0.45,
-                                    command=None)
+        self.sl_aim_smooth = Slider(f, "跟枪丝滑度（越高越顺但反应慢半拍）", 0.1, 0.95,
+                                    getattr(self.cfg, 'aim_smoothing_alpha', 0.45),
+                                    command=lambda v: setattr(self.cfg, 'aim_smoothing_alpha', v))
         self.sl_aim_smooth.pack(fill=tk.X, padx=16, pady=5)
 
-        self.sl_deadzone = Slider(f, "死区大小（目标离准星多近以内不吸）", 2, 40, 12, resolution=1,
-                                  command=None)
+        self.sl_deadzone = Slider(f, "死区大小（目标离准星多近以内不吸）", 2, 40,
+                                  getattr(self.cfg, 'deadzone_px', 12), resolution=1,
+                                  command=lambda v: setattr(self.cfg, 'deadzone_px', v))
         self.sl_deadzone.pack(fill=tk.X, padx=16, pady=5)
 
-        self.sl_max_counts = Slider(f, "每帧最大移动量（防止猛吸过头甩飞）", 10, 150, 60, resolution=1,
-                                    command=None)
+        self.sl_max_counts = Slider(f, "每帧最大移动量（防止猛吸过头甩飞）", 10, 150,
+                                    getattr(self.cfg, 'max_counts_per_tick', 60), resolution=1,
+                                    command=lambda v: setattr(self.cfg, 'max_counts_per_tick', v))
         self.sl_max_counts.pack(fill=tk.X, padx=16, pady=5)
 
     def _build_recoil_tab(self, nb):
@@ -499,7 +508,7 @@ class ControlPanel:
         self.chk_weapon_detect.pack(fill=tk.X, padx=16, pady=3)
 
         self.dd_wd_hud_region = Dropdown(f, "弹药数字在屏幕哪个位置读", ["默认 (右下角)", "自定义"],
-                                         default="默认 (右下)")
+                                         default="默认 (右下角)")
         self.dd_wd_hud_region.pack(fill=tk.X, padx=16, pady=5)
 
         self.sl_wd_tolerance = Slider(f, "射速匹配容差（越小越严格，认枪更准）", 0.010, 0.060, 0.025,
@@ -619,6 +628,10 @@ class ControlPanel:
         self.chk_recoil_on = CheckRow(inner, "压枪", default=True)
         self.chk_recoil_on.pack(side=tk.LEFT, padx=(0, 20))
 
+        # Overlay toggle (transparent topmost window over game)
+        self.chk_overlay = CheckRow(inner, "透明覆盖层", default=False)
+        self.chk_overlay.pack(side=tk.LEFT, padx=(0, 8))
+
         # Preview toggle
         self.chk_preview = CheckRow(inner, "调试窗口", default=True)
         self.chk_preview.pack(side=tk.LEFT)
@@ -665,7 +678,7 @@ class ControlPanel:
                 audio=self.chk_audio_on.get(),
                 audio_device=None,
                 aim=self.chk_aim_on.get(),
-                aim_strategy=self.dd_strategy.get(),
+                aim_strategy=getattr(self.cfg, 'aim_strategy', 'nearest'),
                 sens_x=self.sl_sens_x.get(),
                 sens_y=self.sl_sens_y.get(),
                 scope_zoom=self.sl_scope_zoom.get(),
@@ -675,15 +688,25 @@ class ControlPanel:
                 trigger_key=self._trigger_key_value(),
                 spray=self.cfg.spray_pattern,
                 spray_blend=self.cfg.spray_blend,
+                weapon_detect=self.chk_weapon_detect.get(),
                 preview=self.chk_preview.get(),
-                overlay=False,
+                overlay=self.chk_overlay.get() if hasattr(self, 'chk_overlay') else False,
                 headless=False,
                 save=None,
             )
 
             # Source is always screen — no file dialog needed
 
-            pipeline_run(self.cfg, ns)
+            def _status_cb(status: dict):
+                self.update_status(
+                    fps=status.get("fps", 0),
+                    targets=status.get("targets", 0),
+                    sounds=status.get("sounds", 0),
+                    firing="开火" if status.get("firing") else "—",
+                    weapon=status.get("weapon") or "—",
+                )
+
+            pipeline_run(self.cfg, ns, status_callback=_status_cb)
         except Exception as e:
             print(f"[gui] pipeline error: {e}")
         finally:
@@ -732,17 +755,16 @@ class ControlPanel:
             return
         stem = Path(name).stem
         data = config_to_dict(self.cfg)
-        # Add GUI-specific fields
+        # Add GUI-specific fields (aim_strategy etc. are now Config fields,
+        # but we also store toggle states that aren't in Config)
         data.update({
             "source": "screen",
             "audio": self.chk_audio_on.get(),
             "aim": self.chk_aim_on.get(),
             "recoil": self.chk_recoil_on.get(),
+            "overlay": self.chk_overlay.get() if hasattr(self, 'chk_overlay') else False,
             "preview": self.chk_preview.get(),
-            "aim_strategy": self.dd_strategy.get(),
-            "sens_x": self.sl_sens_x.get(),
-            "sens_y": self.sl_sens_y.get(),
-            "scope_zoom": self.sl_scope_zoom.get(),
+            "weapon_detect": self.chk_weapon_detect.get(),
         })
         self.pm.save(stem, data)
         self._refresh_profile_list()
@@ -756,22 +778,29 @@ class ControlPanel:
         if data is None:
             messagebox.showwarning("加载失败", f"无法读取预设: {name}")
             return
-        # Apply to config
+        # Apply to config — all Config fields (including new aim_* ones)
         new_cfg = config_from_dict(data)
         for field_name in ("conf", "iou", "imgsz", "model", "detect_every_n_frames",
                            "track_smoothing", "onset_ratio", "min_energy_floor",
                            "gunshot_strength", "gunshot_strength_back", "back_hf_min",
                            "pan_gain", "pan_offset_deg", "smoothing_alpha",
-                           "spray_pattern", "spray_blend", "overlay_style"):
+                           "spray_pattern", "spray_blend", "overlay_style",
+                           "aim_strategy", "sens_x", "sens_y", "scope_zoom",
+                           "aim_point_ratio", "aim_smoothing_alpha",
+                           "deadzone_px", "max_counts_per_tick"):
             if hasattr(new_cfg, field_name):
                 setattr(self.cfg, field_name, getattr(new_cfg, field_name))
-        # Sync GUI widgets
+        # Sync detection tab widgets
         self.sl_conf.set(self.cfg.conf)
         self.sl_iou.set(self.cfg.iou)
         self.dd_imgsz.set(str(self.cfg.imgsz))
         self.dd_model.set(self.cfg.model)
         self.sl_detect_every.set(float(self.cfg.detect_every_n_frames))
         self.sl_track_smooth.set(self.cfg.track_smoothing)
+        # Sync overlay style dropdown (Chinese label via shared _style_labels)
+        sl = getattr(self, '_style_labels', {"box": "方框（四角描边）", "skeleton": "骨骼线（人形骨架）", "hidden": "不画（只给瞄准和压枪用数据）"})
+        self.dd_overlay_style.var.set(sl.get(self.cfg.overlay_style, sl["box"]))
+        # Sync audio tab widgets
         self.sl_onset_ratio.set(self.cfg.onset_ratio)
         self.sl_min_energy.set(self.cfg.min_energy_floor)
         self.sl_gunshot_str.set(self.cfg.gunshot_strength)
@@ -780,11 +809,31 @@ class ControlPanel:
         self.sl_pan_gain.set(self.cfg.pan_gain)
         self.sl_pan_offset.set(self.cfg.pan_offset_deg)
         self.sl_smooth_alpha.set(self.cfg.smoothing_alpha)
-        self.dd_spray.set(self.cfg.spray_pattern)
+        # Sync aim tab widgets
+        strat_labels = {"nearest": "离准星最近的人", "largest": "画面里框最大的人（最近的）", "lowest": "位置最低的人"}
+        self.dd_strategy.var.set(strat_labels.get(getattr(self.cfg, 'aim_strategy', 'nearest'), strat_labels["nearest"]))
+        self.sl_aim_ratio.set(getattr(self.cfg, 'aim_point_ratio', 0.35))
+        self.sl_sens_x.set(getattr(self.cfg, 'sens_x', 1.0))
+        self.sl_sens_y.set(getattr(self.cfg, 'sens_y', 1.0))
+        self.sl_scope_zoom.set(getattr(self.cfg, 'scope_zoom', 1.0))
+        self.sl_aim_smooth.set(getattr(self.cfg, 'aim_smoothing_alpha', 0.45))
+        self.sl_deadzone.set(getattr(self.cfg, 'deadzone_px', 12))
+        self.sl_max_counts.set(getattr(self.cfg, 'max_counts_per_tick', 60))
+        # Sync recoil tab widgets
+        spray_labels = {"none": "不手动选（交给自动识别）", "m416": "M416", "akm": "AKM", "beryl762": "Beryl M762"}
+        self.dd_spray.var.set(spray_labels.get(self.cfg.spray_pattern, spray_labels["none"]))
         self.sl_spray_blend.set(self.cfg.spray_blend)
-        # Sync overlay style dropdown (Chinese label)
-        style_labels = {"box": "方框模式（四角描边）", "skeleton": "骨骼模式（人形骨架线）", "hidden": "隐形模式（不画，只给瞄准/压枪用数据）"}
-        self.dd_overlay_style.var.set(style_labels.get(self.cfg.overlay_style, "方框模式（四角描边）"))
+        # Sync bottom bar toggles from profile data
+        if hasattr(self, 'chk_audio_on'):
+            self.chk_audio_on.set(data.get("audio", False))
+        if hasattr(self, 'chk_aim_on'):
+            self.chk_aim_on.set(data.get("aim", False))
+        if hasattr(self, 'chk_recoil_on'):
+            self.chk_recoil_on.set(data.get("recoil", True))
+        if hasattr(self, 'chk_overlay'):
+            self.chk_overlay.set(data.get("overlay", False))
+        if hasattr(self, 'chk_preview'):
+            self.chk_preview.set(data.get("preview", True))
 
     def _delete_profile(self):
         sel = self.profile_listbox.curselection()

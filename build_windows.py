@@ -65,7 +65,7 @@ def main():
         {" ".join(f'--hidden-import={m}' for m in hidden_imports)} \
         --collect-all ultralytics \
         --collect-submodules torch \
-        src/aipubg/gui.py"""
+        src/aipubg/__main__.py"""
 
     print("=" * 60)
     print("Building AIPUBG.exe (onefile)...")
@@ -83,7 +83,7 @@ def main():
          *[f"--hidden-import={m}" for m in hidden_imports],
          "--collect-all", "ultralytics",
          "--collect-submodules", "torch",
-         "src/aipubg/gui.py"],
+         "src/aipubg/__main__.py"],
         cwd=ROOT,
     )
 

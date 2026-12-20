@@ -69,6 +69,16 @@ class Config:
     pan_gain: float = 1.0
     pan_offset_deg: float = 0.0
 
+    # --- aim assist ---------------------------------------------------------
+    aim_strategy: str = "nearest"      # nearest | largest | lowest
+    sens_x: float = 1.0                # horizontal sensitivity calibration
+    sens_y: float = 1.0                # vertical sensitivity calibration
+    scope_zoom: float = 1.0            # scope zoom compensation factor
+    aim_point_ratio: float = 0.35      # fraction down from box top (chest/head)
+    aim_smoothing_alpha: float = 0.45  # EMA on mouse counts (lower=smoother)
+    deadzone_px: float = 12.0          # ignore deltas smaller than this
+    max_counts_per_tick: float = 60.0  # clamp to avoid huge flicks
+
     # --- recoil spray patterns (v2) -----------------------------------------
     # Open-loop per-weapon pull curves blended with the closed-loop drift
     # tracker in recoil.py. `spray_pattern` selects a preset; "none" keeps v1

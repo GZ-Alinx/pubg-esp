@@ -184,8 +184,8 @@ def draw_skeleton(img: np.ndarray, d: Detection, cfg: Config) -> None:
 
     if coverage == "full":
         bones += [
-            (hip, l_knee), (r_sh, r_elb),       # hip → knee
-            (l_knee, l_foot), (r_foot, r_foot),  # knee → foot
+            (hip, l_knee), (hip, r_knee),       # hip → knees
+            (l_knee, l_foot), (r_knee, r_foot),  # knee → feet
         ]
         joints += [l_knee, r_knee, l_foot, r_foot]
 

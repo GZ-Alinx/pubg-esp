@@ -195,9 +195,14 @@ def run(cfg: Config, args: argparse.Namespace, status_callback=None) -> None:
     injector: MouseInjector | None = None
     if args.aim:
         aim = AimController(AimConfig(
-            strategy=args.aim_strategy,
-            sens_x=args.sens_x, sens_y=args.sens_y,
-            scope_zoom=args.scope_zoom,
+            strategy=getattr(args, 'aim_strategy', cfg.aim_strategy),
+            sens_x=getattr(args, 'sens_x', cfg.sens_x),
+            sens_y=getattr(args, 'sens_y', cfg.sens_y),
+            scope_zoom=getattr(args, 'scope_zoom', cfg.scope_zoom),
+            aim_point_ratio=cfg.aim_point_ratio,
+            smoothing_alpha=cfg.aim_smoothing_alpha,
+            deadzone_px=cfg.deadzone_px,
+            max_counts_per_tick=cfg.max_counts_per_tick,
         ))
         injector = MouseInjector()
         print(f"[aim]     assist on (strategy={args.aim_strategy} "
@@ -278,14 +283,21 @@ def run(cfg: Config, args: argparse.Namespace, status_callback=None) -> None:
                 detected = wd.detect(frame)
                 current_weapon = detected or wd.current
 
-                # switch spray pattern when weapon changes
+                # switch spray pattern when weapon changes (with fallback mapping)
                 if detected and recoil is not None:
                     from .weapon_detect import get_spray_for_weapon, weapon_needs_spray
                     if weapon_needs_spray(detected):
-                        pattern_key = detected  # already mapped by WeaponDetector
-                        if recoil.spray_pattern_key != pattern_key:
-                            recoil.set_spray(pattern_key)
-                            print(f"[weapon]  switched to {detected} -> spray={pattern_key}")
+                        curve = get_spray_for_weapon(detected)
+                        # find which pattern_key maps to this curve (for display)
+                        from .recoil import SPRAY_PATTERNS
+                        matched_key = detected  # default: use detected name
+                        for pk, pv in SPRAY_PATTERNS.items():
+                            if pv is curve or pv == curve:
+                                matched_key = pk
+                                break
+                        if recoil.spray_pattern_key != matched_key and curve:
+                            recoil.set_spray(matched_key)
+                            print(f"[weapon]  switched to {detected} -> spray={matched_key}")
 
             out = draw_frame(frame, dets, events, cfg)
             if aim is not None and aim.st.target_tid is not None:
@@ -398,6 +410,7 @@ def launch_gui(cfg=None):
     """Launch the tkinter GUI control panel (entry point for `aipubg --gui`)."""
     from .gui import ControlPanel
     panel = ControlPanel(cfg)
+    panel.run()
     return panel
 
 
