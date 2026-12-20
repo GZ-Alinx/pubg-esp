@@ -234,7 +234,20 @@ def run(cfg: Config, args: argparse.Namespace, status_callback=None) -> None:
     overlay_win = None
     if args.overlay:
         from .overlay import OverlayWindow
-        h, w = src.read().shape[:2]
+        init_frame = src.read()
+        if init_frame is not None:
+            h, w = init_frame.shape[:2]
+        else:
+            # dxcam cold start — grab a few times or use default 1920x1080
+            for _ in range(10):
+                time.sleep(0.05)
+                init_frame = src.read()
+                if init_frame is not None:
+                    h, w = init_frame.shape[:2]
+                    break
+            else:
+                print("[overlay] dxcam cold start, using 1920x1080 default")
+                h, w = 1920, 1080
         overlay_win = OverlayWindow(geometry=(w, h))
         print("[overlay] transparent topmost window up")
 
@@ -251,6 +264,10 @@ def run(cfg: Config, args: argparse.Namespace, status_callback=None) -> None:
             except StopIteration:
                 print(f"[capture] source ended after {frame_no} frames")
                 break
+            if frame is None:
+                # dxcam cold start or no new frame — skip this tick
+                time.sleep(0.01)
+                continue
             frame_no += 1
             h, w = frame.shape[:2]
 

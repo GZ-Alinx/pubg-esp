@@ -73,12 +73,18 @@ class DXCamSource(FrameSource):
         else:
             self._region = None
 
-    def read(self) -> np.ndarray:
+    def read(self) -> np.ndarray | None:
+        """Grab a frame; may return None if dxcam buffer is empty (cold start)."""
         frame = self._cam.grab(region=self._region)
-        if frame is None:  # nothing new yet
-            time.sleep(0.002)
+        if frame is not None:
+            return frame
+        # nothing new yet — try latest, then short retry loop
+        for _ in range(5):
+            time.sleep(0.003)
             frame = self._cam.get_latest_frame()
-        return frame
+            if frame is not None:
+                return frame
+        return None  # caller must handle None (cold start / no signal)
 
 
 class ImageSource(FrameSource):
