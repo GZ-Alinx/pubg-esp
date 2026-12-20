@@ -2,10 +2,6 @@
 
 __version__ = "0.2.0"
 
-from .config import Config
-from .detector import Detection, PlayerDetector
-from .audio_bearing import AudioBearingAnalyzer, SoundEvent
-
 __all__ = [
     "Config",
     "Detection",
@@ -20,18 +16,30 @@ __all__ = [
     "ProfileManager",
 ]
 
+_LAZY_MAP = {
+    "Config": ("aipubg.config", "Config"),
+    "Detection": ("aipubg.detector", "Detection"),
+    "PlayerDetector": ("aipubg.detector", "PlayerDetector"),
+    "AudioBearingAnalyzer": ("aipubg.audio_bearing", "AudioBearingAnalyzer"),
+    "SoundEvent": ("aipubg.audio_bearing", "SoundEvent"),
+    "AimController": ("aipubg.aim", "AimController"),
+    "AimConfig": ("aipubg.aim", "AimConfig"),
+    "RecoilCompensator": ("aipubg.recoil", "RecoilCompensator"),
+    "WeaponDetector": ("aipubg.weapon_detect", "WeaponDetector"),
+    "WeaponDetectConfig": ("aipubg.weapon_detect", "WeaponDetectConfig"),
+    "ProfileManager": ("aipubg.profiles", "ProfileManager"),
+}
 
-def __getattr__(name: str):  # lazy heavy imports
-    if name in ("AimController", "AimConfig"):
-        from .aim import AimController, AimConfig
-        return {"AimController": AimController, "AimConfig": AimConfig}[name]
-    if name == "RecoilCompensator":
-        from .recoil import RecoilCompensator
-        return RecoilCompensator
-    if name in ("WeaponDetector", "WeaponDetectConfig"):
-        from .weapon_detect import WeaponDetector, WeaponDetectConfig
-        return {"WeaponDetector": WeaponDetector, "WeaponDetectConfig": WeaponDetectConfig}[name]
-    if name == "ProfileManager":
-        from .profiles import ProfileManager
-        return ProfileManager
-    raise AttributeError(name)
+
+def __getattr__(name: str):
+    """Lazy imports — avoids pulling heavy deps at package import time."""
+    if name in _LAZY_MAP:
+        mod_name, attr = _LAZY_MAP[name]
+        import importlib
+        mod = importlib.import_module(mod_name)
+        return getattr(mod, attr)
+    raise AttributeError(f"module 'aipubg' has no attribute {name!r}")
+
+
+def __dir__():
+    return sorted(__all__)
