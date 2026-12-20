@@ -247,6 +247,15 @@ def run(cfg: Config, args: argparse.Namespace, status_callback=None) -> None:
         wd = WeaponDetector(WeaponDetectConfig())
         log.info("[weapon]  auto-detect on")
 
+    # aim assist trigger key — only inject mouse move when this button is held.
+    # Reuse the same TriggerKeyState as recoil; create one if not already made.
+    aim_key_state: TriggerKeyState | None = None
+    if args.aim and args.aim_inject:
+        aim_trigger = getattr(args, 'aim_trigger_key', None) or getattr(args, 'trigger_key', None)
+        if aim_trigger:
+            aim_key_state = TriggerKeyState(aim_trigger)
+            log.info("[aim]     trigger key = %s (inject only while held)", aim_trigger)
+
     overlay_win = None
     if args.overlay:
         from .overlay import OverlayWindow
@@ -292,11 +301,25 @@ def run(cfg: Config, args: argparse.Namespace, status_callback=None) -> None:
 
             events = ring.active(cfg.event_ttl_s) if ring else []
 
-            # aim assist: target -> mouse counts (injected when live)
+            # aim assist: target -> mouse counts (injected when trigger held)
             if aim is not None and injector is not None:
                 dx, dy = aim.update(dets, w, h)
-                if args.aim_inject or args.preview:
-                    injector.move(dx, dy)   # preview: log only unless --aim-inject
+                should_inject = False
+                if args.aim_inject:
+                    # gate on trigger key: only move mouse while button is held
+                    if aim_key_state is not None:
+                        ks = aim_key_state.pressed()
+                        # True=held, False=released, None=no user32 (dev box)
+                        should_inject = (ks is True or ks is None)
+                    else:
+                        # no trigger key configured — inject every frame (--aim-inject only)
+                        should_inject = True
+                elif args.preview and not args.aim_inject:
+                    # preview mode without --aim-inject: log only, don't move
+                    pass
+
+                if should_inject and (dx != 0 or dy != 0):
+                    injector.move(dx, dy)
 
             # recoil: center drift while firing; pull injected via SendInput
             pull = 0.0
@@ -399,6 +422,8 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--sens-y", type=float, default=1.0)
     p.add_argument("--scope-zoom", type=float, default=1.0)
     p.add_argument("--aim-inject", action="store_true", help="actually move the mouse")
+    p.add_argument("--aim-trigger-key", choices=["left", "right"], default=None,
+                   help="mouse button that gates aim inject (default: same as --trigger-key)")
     # recoil
     p.add_argument("--recoil", action="store_true", help="enable recoil compensation")
     p.add_argument("--recoil-inject", action="store_true", help="inject pull via SendInput")

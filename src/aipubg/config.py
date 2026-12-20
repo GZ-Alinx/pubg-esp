@@ -18,7 +18,8 @@ class Config:
     track_smoothing: float = 0.5       # EMA alpha for box jitter smoothing (per-target id)
 
     # --- overlay drawing (BGR) ---
-    overlay_style: str = "box"          # "box" = corner ESP, "skeleton" = bone lines
+    overlay_style: str = "box"          # "box" | "skeleton" | "corner" | "hidden"
+    crosshair_style: str = "cross"      # "cross" | "box" | "dot" — center reticle
     box_color: tuple[int, int, int] = (0, 230, 120)
     skeleton_color: tuple[int, int, int] = (0, 230, 120)  # bone line color
     outline_thickness: int = 2

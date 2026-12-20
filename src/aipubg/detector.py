@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -38,6 +39,78 @@ class Detection:
     @property
     def height(self) -> int:
         return self.y2 - self.y1
+
+
+# -------------------------------------------------------- bbox EMA smoother ---
+
+class BboxSmoother:
+    """Per-track-id exponential moving average on bbox coordinates.
+
+    YOLO detections jitter 3-8 px between frames; this smooths the box so ESP
+    lines follow targets fluidly instead of flickering.  New tracks get their
+    first raw position immediately (no warm-up lag).  Tracks that disappear for
+    `max_age` ticks are evicted to prevent memory leaks.
+
+    Usage:
+        smoother = BboxSmoother(alpha=0.5)
+        smooth_dets = smoother.update(raw_dets)   # call every tick
+    """
+
+    def __init__(self, alpha: float = 0.5, max_age: int = 30):
+        self.alpha = alpha          # EMA weight for new value (higher=snappier)
+        self.max_age = max_age      # evict tracks not seen this many ticks
+        self._tracks: dict[int, _SmoothTrack] = {}
+        self._tick = 0
+
+    def update(self, dets: list[Detection]) -> list[Detection]:
+        """Return smoothed copies of *dets* (originals are not mutated)."""
+        self._tick += 1
+        seen_ids: set[int] = set()
+        out: list[Detection] = []
+
+        for d in dets:
+            tid = d.tid if d.tid is not None else -1
+            seen_ids.add(tid)
+
+            trk = self._tracks.get(tid)
+            if trk is None:
+                # first time we see this track — use raw position immediately
+                trk = _SmoothTrack(d.x1, d.y1, d.x2, d.y2, d.conf, tid)
+                self._tracks[tid] = trk
+
+            # EMA blend
+            a = self.alpha
+            trk.sx1 = int(a * d.x1 + (1 - a) * trk.sx1)
+            trk.sy1 = int(a * d.y1 + (1 - a) * trk.sy1)
+            trk.sx2 = int(a * d.x2 + (1 - a) * trk.sx2)
+            trk.sy2 = int(a * d.y2 + (1 - a) * trk.sy2)
+            trk.sconf = a * d.conf + (1 - a) * trk.sconf
+            trk.last_tick = self._tick
+
+            out.append(Detection(
+                x1=trk.sx1, y1=trk.sy1, x2=trk.sx2, y2=trk.sy2,
+                conf=round(trk.sconf, 3), cls_id=d.cls_id,
+                cls_name=d.cls_name, tid=tid,
+            ))
+
+        # evict stale tracks
+        stale = [tid for tid, trk in self._tracks.items()
+                 if (self._tick - trk.last_tick) > self.max_age]
+        for tid in stale:
+            del self._tracks[tid]
+
+        return out
+
+
+@dataclass
+class _SmoothTrack:
+    sx1: int
+    sy1: int
+    sx2: int
+    sy2: int
+    sconf: float
+    tid: int = -1
+    last_tick: int = 0
 
 
 def _resolve_model_path(model_name: str) -> str:
@@ -89,6 +162,8 @@ class PlayerDetector:
                  len(self.model.names), cfg.device or "auto")
         self._next_tid = 1
         self._last_boxes: list[Detection] = []
+        # bbox EMA smoother — smooths box jitter between frames
+        self.smoother = BboxSmoother(alpha=cfg.track_smoothing)
 
     @property
     def names(self) -> dict[int, str]:
@@ -115,7 +190,9 @@ class PlayerDetector:
 
         self._assign_ids(dets)
         self._last_boxes = dets
-        return dets
+        # smooth bbox coordinates across frames (EMA per track id)
+        smoothed = self.smoother.update(dets)
+        return smoothed
 
     # --- tiny centroid tracker so boxes/arrows don't flicker between frames ---
 

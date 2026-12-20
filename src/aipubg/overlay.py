@@ -6,8 +6,8 @@ Three output modes:
   * _Win32OverlayWindow — ctypes Win32 layered window (UpdateLayeredWindow)
 
 Public API:
-  draw_frame(frame, dets, events, cfg) -> annotated BGR frame
-  make_overlay_frame(...)              -> key-color bg for transparency
+  draw_frame(frame, dets, events, cfg) -> annotated BGR frame (preview/debug)
+  make_overlay_frame(...)              -> ESP-only on black bg for transparency
   OverlayWindow(geometry=...)          -> factory (macOS/Windows auto-select)
 """
 
@@ -195,9 +195,35 @@ def draw_skeleton(img: np.ndarray, d: Detection, cfg: Config) -> None:
         cv2.circle(img, j, max(2, t + 1), color, -1)
 
 
+def draw_crosshair(img: np.ndarray, w: int, h: int, cfg: Config | None = None) -> None:
+    """Draw a crosshair / small pixel box at screen center (the aim reticle)."""
+    cx, cy = w // 2, h // 2
+    color = (0, 255, 180)   # cyan-green, visible on most backgrounds
+    t = max(1, min(w, h) // 640)
+
+    style = getattr(cfg, 'crosshair_style', 'cross') if cfg else 'cross'
+
+    if style == "box":
+        # small square box around center (like a pixel-perfect reticle)
+        half = max(8, min(w, h) // 120)
+        cv2.rectangle(img, (cx - half, cy - half), (cx + half, cy + half), color, t)
+    elif style == "dot":
+        # single center dot
+        r = max(2, t + 1)
+        cv2.circle(img, (cx, cy), r, color, -1)
+    else:
+        # cross — four lines with a gap in the center
+        gap = max(4, min(w, h) // 160)
+        arm = max(12, min(w, h) // 50)
+        cv2.line(img, (cx - arm, cy), (cx - gap, cy), color, t)   # left
+        cv2.line(img, (cx + gap, cy), (cx + arm, cy), color, t)   # right
+        cv2.line(img, (cx, cy - arm), (cx, cy - gap), color, t)   # top
+        cv2.line(img, (cx, cy + gap), (cx, cy + arm), color, t)   # bottom
+
+
 def draw_frame(frame_bgr: np.ndarray, dets: Iterable[Detection],
                events: Sequence[SoundEvent] = (), cfg: Config | None = None) -> np.ndarray:
-    """Draw all ESP elements onto a copy of the frame."""
+    """Draw all ESP elements onto a copy of the frame (preview/debug mode)."""
     cfg = cfg or Config()
     img = frame_bgr.copy()
 
@@ -212,6 +238,39 @@ def draw_frame(frame_bgr: np.ndarray, dets: Iterable[Detection],
     # Sound bearing arrows (always drawn regardless of box/skeleton mode)
     if events:
         draw_bearing_arrows(img, events, cfg)
+
+    return img
+
+
+def draw_overlay_frame(dets: Iterable[Detection],
+                       events: Sequence[SoundEvent] = (),
+                       w: int = 1920, h: int = 1080,
+                       cfg: Config | None = None) -> np.ndarray:
+    """Draw ESP elements + crosshair on a **pure black** background.
+
+    This is the frame fed to the transparent overlay window — only non-black
+    pixels (ESP lines, skeleton bones, arrows, crosshair) survive as visible;
+    everything else becomes fully transparent via per-pixel alpha.
+
+    Unlike draw_frame(), this does NOT copy the game screen underneath.
+    """
+    cfg = cfg or Config()
+    img = np.zeros((h, w, 3), dtype=np.uint8)   # pure black canvas
+
+    style = getattr(cfg, 'overlay_style', 'box')
+
+    for d in dets:
+        if style == "skeleton":
+            draw_skeleton(img, d, cfg)
+        elif style != "hidden":
+            draw_esp_box(img, d, cfg)
+
+    # Sound bearing arrows
+    if events:
+        draw_bearing_arrows(img, events, cfg)
+
+    # Crosshair at screen center (always visible on overlay)
+    draw_crosshair(img, w, h, cfg)
 
     return img
 
@@ -643,10 +702,15 @@ def OverlayWindow(geometry: tuple[int, int] | None = None):  # noqa: N802
 def make_overlay_frame(frame_bgr: np.ndarray, dets: Iterable[Detection],
                        events: Sequence[SoundEvent] = (),
                        cfg: Config | None = None) -> np.ndarray:
-    """draw_frame + key-color background so the overlay can punch holes."""
+    """ESP-only overlay frame on black background (for transparent window).
+
+    Only ESP elements (box/skeleton/arrows/crosshair) are drawn — the game
+    screen is NOT copied underneath.  Black pixels become fully transparent
+    via per-pixel alpha in the Win32/macOS overlay windows.
+
+    Signature kept compatible with old callers that pass frame_bgr for size;
+    the actual content comes from dets/events/cfg only.
+    """
     cfg = cfg or Config()
-    img = draw_frame(frame_bgr, dets, events, cfg)
-    # background = near-black (becomes transparent via alpha / key color)
-    bg = np.zeros_like(img)
-    out = np.where(np.any(img > 8, axis=2, keepdims=True), img, bg)
-    return out.astype(np.uint8)
+    h, w = frame_bgr.shape[:2] if frame_bgr is not None else (1080, 1920)
+    return draw_overlay_frame(dets, events, w=w, h=h, cfg=cfg)
