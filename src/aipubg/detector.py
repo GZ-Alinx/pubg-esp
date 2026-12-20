@@ -20,6 +20,7 @@ class Detection:
     y2: int
     conf: float
     cls_id: int = 0
+    cls_name: str = ""                 # human-readable class label (e.g. "person")
     tid: int | None = None             # assigned by the simple tracker
 
     @property
@@ -109,7 +110,8 @@ class PlayerDetector:
             if cid not in self.cfg.person_class_ids:
                 continue
             x1, y1, x2, y2 = (int(v) for v in b.xyxy[0].tolist())
-            dets.append(Detection(x1, y1, x2, y2, float(b.conf.item()), cid))
+            cls_name = self.model.names.get(cid, "")
+            dets.append(Detection(x1, y1, x2, y2, float(b.conf.item()), cid, cls_name))
 
         self._assign_ids(dets)
         self._last_boxes = dets
