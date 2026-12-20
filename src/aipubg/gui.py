@@ -689,7 +689,11 @@ class ControlPanel:
                 spray=self.cfg.spray_pattern,
                 spray_blend=self.cfg.spray_blend,
                 weapon_detect=self.chk_weapon_detect.get(),
-                preview=self.chk_preview.get(),
+                # cv2.imshow doesn't work from a background thread on macOS;
+                # if user wants visual feedback they should use the overlay toggle.
+                # Only honour preview when running headless (no GUI) — here we
+                # always set preview=False and rely on overlay instead.
+                preview=False,
                 overlay=self.chk_overlay.get() if hasattr(self, 'chk_overlay') else False,
                 headless=False,
                 save=None,
@@ -708,7 +712,9 @@ class ControlPanel:
 
             pipeline_run(self.cfg, ns, status_callback=_status_cb)
         except Exception as e:
-            print(f"[gui] pipeline error: {e}")
+            import traceback
+            tb = traceback.format_exc()
+            print(f"[gui] pipeline error: {e}\n{tb}")
         finally:
             self.root.after(0, self._on_pipeline_done)
 

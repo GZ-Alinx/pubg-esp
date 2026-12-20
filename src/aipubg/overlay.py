@@ -234,18 +234,37 @@ def draw_frame(frame: np.ndarray, dets: Iterable[Detection],
 # ------------------------------------------------------------- windows ------
 
 class PreviewWindow:
-    """Simple cv2.imshow preview (dev on macOS / quick check)."""
+    """Simple cv2.imshow preview (dev on macOS / quick check).
+
+    When called from a background thread (e.g. GUI pipeline), OpenCV HighGUI
+    may throw "Unknown C++ exception" because the main thread owns the event
+    loop.  In that case we gracefully degrade to a no-op so the pipeline keeps
+    running without crashing.
+    """
 
     def __init__(self, title: str = "aipubg"):
         self.title = title
+        self._degraded = False  # set True after first cv2 failure
 
     def show(self, frame_bgr: np.ndarray) -> bool:
-        cv2.namedWindow(self.title, cv2.WINDOW_NORMAL)
-        cv2.imshow(self.title, frame_bgr)
-        return (cv2.waitKey(1) & 0xFF) != ord("q")   # False => quit
+        if self._degraded:
+            return True  # keep pipeline alive, just skip display
+        try:
+            cv2.namedWindow(self.title, cv2.WINDOW_NORMAL)
+            cv2.imshow(self.title, frame_bgr)
+            return (cv2.waitKey(1) & 0xFF) != ord("q")   # False => quit
+        except cv2.error:
+            self._degraded = True
+            print("[preview] cv2.imshow unavailable (background thread?) — "
+                  "degrading to no-op")
+            return True
 
     def close(self) -> None:
-        cv2.destroyAllWindows()
+        if not self._degraded:
+            try:
+                cv2.destroyAllWindows()
+            except cv2.error:
+                pass
 
 
 # --------------------------------------------------------- macOS overlay ----
