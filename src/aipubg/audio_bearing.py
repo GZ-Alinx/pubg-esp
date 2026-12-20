@@ -283,7 +283,14 @@ def _find_loopback_device() -> int | None:
                      candidates[0], devices[candidates[0]].get("name", "?"))
             return candidates[0]
         else:
+            # Dump all input devices for diagnostics
             log.warning("[loopback] no loopback device found by keyword or WASAPI match")
+            log.info("[loopback] available input devices:")
+            for i, dev in enumerate(devices):
+                if dev.get("max_input_channels", 0) >= 1:
+                    ch = dev["max_input_channels"]
+                    sr = dev.get("default_samplerate", 0)
+                    log.info("[loopback]   #%d  %s  (in_ch=%d, sr=%.0f)", i, dev.get("name", "?"), ch, sr)
     except Exception as e:
         log.error("[loopback] detection failed: %s", e)
 
@@ -329,7 +336,19 @@ def start_loopback_capture(
     )
     stream.start()
 
-    th = threading.Thread(target=stream.wait, daemon=True)
+    # InputStream (callback mode) has no .wait(); use an Event to keep thread alive.
+    stop_event = threading.Event()
+    stream._aipubg_stop = stop_event  # attach for optional cleanup
+
+    def _keep_alive():
+        stop_event.wait()
+        try:
+            stream.stop()
+            stream.close()
+        except Exception:
+            pass
+
+    th = threading.Thread(target=_keep_alive, daemon=True)
     th.start()
     return th
 
