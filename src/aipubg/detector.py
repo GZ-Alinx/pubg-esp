@@ -32,6 +32,41 @@ class Detection:
         return self.y2 - self.y1
 
 
+def _resolve_model_path(model_name: str) -> str:
+    """Resolve model file path — handles PyInstaller frozen (onefile) mode.
+
+    Search order:
+      1. Absolute path as-is (if already absolute and exists)
+      2. Relative to CWD
+      3. Relative to exe directory (sys.executable parent)
+      4. Inside _MEIPASS temp dir (PyInstaller onefile --add-data target)
+    """
+    import os, sys
+
+    # Already absolute?
+    if os.path.isabs(model_name):
+        return model_name
+
+    # Relative to CWD
+    if os.path.exists(model_name):
+        return model_name
+
+    # Frozen exe: check next to the .exe and inside _MEIPASS
+    if getattr(sys, "frozen", False):
+        candidates = []
+        exe_dir = os.path.dirname(sys.executable)
+        candidates.append(os.path.join(exe_dir, model_name))
+        meipass = getattr(sys, "_MEIPASS", None)
+        if meipass:
+            candidates.append(os.path.join(meipass, model_name))
+        for c in candidates:
+            if os.path.exists(c):
+                return c
+
+    # Fallback: return as-is (ultralytics will try to download)
+    return model_name
+
+
 class PlayerDetector:
     """Runs YOLO on BGR frames and keeps only person-class boxes."""
 
@@ -39,7 +74,8 @@ class PlayerDetector:
         from ultralytics import YOLO  # heavy import, kept lazy for tests
 
         self.cfg = cfg or Config()
-        self.model = YOLO(self.cfg.model)
+        model_path = _resolve_model_path(self.cfg.model)
+        self.model = YOLO(model_path)
         self._next_tid = 1
         self._last_boxes: list[Detection] = []
 

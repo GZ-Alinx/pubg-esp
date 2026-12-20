@@ -23,11 +23,30 @@ def main():
         if p.exists():
             shutil.rmtree(p)
 
-    # Collect model files to bundle
+    # Collect model files to bundle (only those that exist)
     models_dir = ROOT / "_models"
     models_dir.mkdir(exist_ok=True)
+    bundled_models = []
     for pt in ROOT.glob("*.pt"):
         shutil.copy2(pt, models_dir / pt.name)
+        bundled_models.append(pt.name)
+
+    # Ensure yolo26n.pt exists (required); warn if missing
+    if "yolo26n.pt" not in bundled_models:
+        print("[WARN] yolo26n.pt not found in project root!")
+        print("       Download from: https://github.com/ultralytics/assets/releases/download/v8.4.0/yolo26n.pt")
+        # Try to download it
+        import urllib.request
+        url = "https://github.com/ultralytics/assets/releases/download/v8.4.0/yolo26n.pt"
+        dest = models_dir / "yolo26n.pt"
+        try:
+            print(f"       Downloading {url} ...")
+            urllib.request.urlretrieve(url, str(dest))
+            bundled_models.append("yolo26n.pt")
+            print("       Done.")
+        except Exception as e:
+            print(f"[ERROR] Download failed: {e}")
+            sys.exit(1)
 
     # Hidden imports that PyInstaller often misses
     hidden_imports = [
@@ -51,11 +70,8 @@ def main():
         "ctypes.wintypes",
     ]
 
-    # Data files to include (models)
-    datas = [
-        f"{models_dir}{os.sep}yolo26n.pt;.",
-        f"{models_dir}{os.sep}yolov8n.pt;.",
-    ]
+    # Data files to include (models that were actually collected)
+    datas = [f"{models_dir}{os.sep}{m};." for m in bundled_models]
 
     hidden_args = " ".join(f'--hidden-import="{m}"' for m in hidden_imports)
     data_args = " ".join(f'--add-data="{d}"' for d in datas)
@@ -82,8 +98,7 @@ def main():
          "--name", "AIPUBG",
          "--console",
          "--noconfirm",
-         f"--add-data={models_dir / 'yolo26n.pt'};.",
-         f"--add-data={models_dir / 'yolov8n.pt'};.",
+         *[f"--add-data={models_dir / m};." for m in bundled_models],
          *[f"--hidden-import={m}" for m in hidden_imports],
          "--collect-all", "ultralytics",
          "--collect-submodules", "torch",
