@@ -29,6 +29,9 @@ except ImportError:
 
 from .config import Config
 from .detector import Detection
+from .logger import get_logger
+
+log = get_logger("aipubg.overlay")
 
 
 # -------------------------------------------------------- ESP drawing --------
@@ -233,7 +236,7 @@ class PreviewWindow:
         except cv2.error:
             # HighGUI not available from this thread — degrade silently
             self._degraded = True
-            print("[overlay] PreviewWindow degraded (no HighGUI in thread)")
+            log.warning("PreviewWindow degraded (no HighGUI in thread)")
             return True
 
     def close(self) -> None:
@@ -459,7 +462,7 @@ class _Win32OverlayWindow:
 
         # Store refs to prevent GC
         self._old_bmp = old_bmp
-        print(f"[overlay] Win32 layered window {w}x{h} at ({x},{y}) hwnd={self._hwnd}")
+        log.info("Win32 layered window %dx%d at (%d,%d) hwnd=%s", w, h, x, y, self._hwnd)
 
     def update(self, frame_bgr: np.ndarray) -> None:
         """Push an annotated BGR frame. Near-black pixels become transparent."""
@@ -630,10 +633,10 @@ def OverlayWindow(geometry: tuple[int, int] | None = None):  # noqa: N802
     # Windows: try native Win32 first, fall back to tkinter
     try:
         win = _Win32OverlayWindow(geometry=geometry)
-        print("[overlay] using Win32 layered window (native)")
+        log.info("using Win32 layered window (native)")
         return win
     except Exception as e:
-        print(f"[overlay] Win32 failed ({e}), falling back to tkinter")
+        log.warning("Win32 failed (%s), falling back to tkinter", e)
         return _TkOverlayWindow(geometry=geometry)
 
 

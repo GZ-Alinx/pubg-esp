@@ -372,20 +372,38 @@ class WeaponDetector:
 
 # --- Spray pattern mapping for new weapons ------------------------------------
 
+#: Fallback mappings: weapon pattern_key -> closest SPRAY_PATTERNS key.
+_SPRAY_FALLBACKS: dict[str, str | None] = {
+    "ump45": "m416",   # SMG: gentler than AR, m416 curve is close enough
+    "sniper": None,     # bolt-action: no spray needed
+    "sks": "akm",      # DMR: single-tap heavy, akm-ish
+    "mini14": "m416",  # DMR: lighter recoil
+    "m249": "beryl762",# LMG: heavy climb like beryl
+}
+
+
+def resolve_pattern_key(weapon_pattern_key: str) -> str:
+    """Resolve a weapon's pattern_key to the actual SPRAY_PATTERNS key.
+
+    Returns the weapon's own key if it exists in SPRAY_PATTERNS, otherwise
+    follows the fallback mapping.  Returns *weapon_pattern_key* itself when
+    no mapping is found (caller can decide what to do).
+    """
+    from .recoil import SPRAY_PATTERNS
+    if weapon_pattern_key in SPRAY_PATTERNS:
+        return weapon_pattern_key
+    fb = _SPRAY_FALLBACKS.get(weapon_pattern_key)
+    if fb and fb in SPRAY_PATTERNS:
+        return fb
+    return weapon_pattern_key  # unknown — let caller handle
+
+
 def get_spray_for_weapon(pattern_key: str) -> list[float]:
     """Get the spray curve for a detected weapon. Falls back to closest match."""
     from .recoil import SPRAY_PATTERNS
     if pattern_key in SPRAY_PATTERNS and SPRAY_PATTERNS[pattern_key]:
         return SPRAY_PATTERNS[pattern_key]
-    # Fallback mappings
-    fallbacks = {
-        "ump45": "m416",   # SMG: gentler than AR, m416 curve is close enough
-        "sniper": None,     # bolt-action: no spray needed
-        "sks": "akm",      # DMR: single-tap heavy, akm-ish
-        "mini14": "m416",  # DMR: lighter recoil
-        "m249": "beryl762",# LMG: heavy climb like beryl
-    }
-    fb = fallbacks.get(pattern_key)
+    fb = _SPRAY_FALLBACKS.get(pattern_key)
     if fb and fb in SPRAY_PATTERNS:
         return SPRAY_PATTERNS[fb]
     return []  # no spray (sniper bolt-action)

@@ -317,19 +317,13 @@ def run(cfg: Config, args: argparse.Namespace, status_callback=None) -> None:
 
                 # switch spray pattern when weapon changes (with fallback mapping)
                 if detected and recoil is not None:
-                    from .weapon_detect import get_spray_for_weapon, weapon_needs_spray
+                    from .weapon_detect import get_spray_for_weapon, resolve_pattern_key, weapon_needs_spray
                     if weapon_needs_spray(detected):
+                        matched_key = resolve_pattern_key(detected)
                         curve = get_spray_for_weapon(detected)
-                        # find which pattern_key maps to this curve (for display)
-                        from .recoil import SPRAY_PATTERNS
-                        matched_key = detected  # default: use detected name
-                        for pk, pv in SPRAY_PATTERNS.items():
-                            if pv is curve or pv == curve:
-                                matched_key = pk
-                                break
                         if recoil.spray_pattern_key != matched_key and curve:
                             recoil.set_spray(matched_key)
-                            print(f"[weapon]  switched to {detected} -> spray={matched_key}")
+                            log.info("[weapon]  switched to %s -> spray=%s", detected, matched_key)
 
             out = draw_frame(frame, dets, events, cfg)
             if aim is not None and aim.st.target_tid is not None:

@@ -82,6 +82,10 @@ def main():
         "aipubg.audio_bearing",
         "aipubg.aim",
         "aipubg.recoil",
+        "aipubg.weapon_detect",
+        "aipubg.capture",
+        "aipubg.capture.base",
+        "aipubg.capture.video",
     ]
 
     print()

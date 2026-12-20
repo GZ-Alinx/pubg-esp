@@ -253,7 +253,7 @@ def _find_loopback_device() -> int | None:
                 if any(kw in name for kw in ("loopback", "what u hear",
                                               "stereo mix", "mix", "wave out",
                                               "\u4e3b\u58f0\u97f3\u6355\u83b7",  # 主声音捕获驱动程序 (Stereo Mix CN)
-                                              "\u58f0\u97f3\u6620\u5c04\u566")):  # 声音映射器 (Sound Mapper CN)
+                                              "\u58f0\u97f3\u6620\u5c04\u5668")):  # 声音映射器 (Sound Mapper CN)
                     candidates.append(i)
 
         # If no keyword match, try WASAPI host API enumeration

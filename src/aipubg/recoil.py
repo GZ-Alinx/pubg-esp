@@ -191,9 +191,13 @@ class WindowsMouseInjector:
 
     def __init__(self) -> None:
         self._send = None
+        self._INPUT = None
+        self._MOUSEINPUT = None
+        self._byref = None
+        self._ctypes = None
         try:
             import ctypes
-            from ctypes import wintypes, Structure, byref  # noqa: F401
+            from ctypes import wintypes, Structure, byref
 
             user32 = ctypes.windll.user32
 
@@ -210,6 +214,8 @@ class WindowsMouseInjector:
 
             self._user32 = user32
             self._INPUT, self._MOUSEINPUT = INPUT, MOUSEINPUT
+            self._byref = byref
+            self._ctypes = ctypes
         except Exception:
             pass  # non-Windows dev box
 
@@ -219,7 +225,7 @@ class WindowsMouseInjector:
         mi = self._MOUSEINPUT(dx, dy, 0, 0x0001, 0, None)  # MOUSEEVENTF_MOVE
         inp = self._INPUT()
         inp.mi = mi
-        self._user32.SendInput(1, byref(inp), ctypes.sizeof(self._INPUT))
+        self._user32.SendInput(1, self._byref(inp), self._ctypes.sizeof(self._INPUT))
 
 
 def simulate_recoil(frames: list[np.ndarray], comp: RecoilCompensator,
