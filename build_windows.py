@@ -77,7 +77,8 @@ def main():
     print()
 
     result = subprocess.run(
-        ["pyinstaller", "--onefile",
+        [sys.executable, "-m", "PyInstaller",
+         "--onefile",
          "--name", "AIPUBG",
          "--console",
          "--noconfirm",
