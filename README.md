@@ -23,21 +23,32 @@ PUBG 视觉辅助工具：**AI 人物识别 + 声音方位箭头 + 压枪补偿 
 
 ---
 
-## 🚀 下载即用（推荐）
+## 🚀 Windows 安装使用（推荐）
 
-从 [Releases](https://github.com/GZ-Alinx/aipubg/releases) 页面下载 `AIPUBG.exe`。
+### 前提
+
+Windows 10/11，已装 **Python 3.11+**（安装时勾选 "Add to PATH"）。
+
+### 一键打包步骤
+
+1. 从 [Releases](https://github.com/GZ-Alinx/aipubg/releases) 下载 `aipubg-v0.2.0-src.zip`，解压到任意文件夹
+2. 把 `yolo26n.pt` 模型文件放到解压目录（和 build.bat 同级）
+3. **双击 `build.bat`**——全自动完成：创建虚拟环境 → 安装依赖 → PyInstaller 打包
+4. 打包完成后 `dist\` 目录下有 `AIPUBG.exe` + `yolo26n.pt`，两个文件放一起
+
+> 模型下载：https://github.com/ultralytics/assets/releases/download/v8.3.0/yolo26n.pt
+> （或从 ultralytics 官方 repo 获取 yolo26n.pt）
 
 ### 使用步骤
 
-1. **下载** `AIPUBG.exe`，放到任意文件夹
-2. **双击运行**——首次启动会解压临时文件，等 10～20 秒
-3. GUI 控制面板打开后，四个 tab 分别调参数：
+1. **双击 `AIPUBG.exe`**——首次启动会解压临时文件，等 10～20 秒
+2. GUI 控制面板打开后，四个 tab 分别调参数：
    - **检测识别**：模型、灵敏度、显示样式（方框/骨骼/隐藏）
    - **声音方位**：触发灵敏度、枪声门槛、箭头校准
-   - **辅助瞄准**：锁定方式、鼠标速度标定、吸力控制
+   - **辅助瞄准**：锁定方式、鼠标速度标定、吸力控制、准星样式
    - **压枪/弹道**：枪型选择、开火检测方式、自动识别开关
-4. 右侧面板实时显示帧率、目标数、当前武器等状态
-5. 底部点 **Start** 开始运行，**Stop** 停止
+3. 右侧面板实时显示帧率、目标数、当前武器等状态
+4. 底部点 **Start** 开始运行，**Stop** 停止
 
 ### 命令行模式（高级用户）
 
@@ -106,29 +117,29 @@ aipubg --source video --video clip.mp4 --audio --preview
 
 ## 📦 打包 Windows EXE
 
-### 方法一：GitHub Actions 自动构建（推荐）
-
-Push 一个 `v*` tag，Actions 自动在 Windows runner 上构建并上传到 Release：
-
-```bash
-git tag v0.1.0
-git push origin main --tags
-```
-
-或者去 GitHub → Actions → "Build Windows EXE" → Run workflow 手动触发。
-
-### 方法二：一键打包脚本（推荐）
+### 方法一：一键打包脚本 build.bat（推荐）
 
 下载源码包解压后，**双击 `build.bat`** 即可全自动完成：
 
 1. 检查 Python 环境
 2. 创建虚拟环境 `.venv_build/`
-3. 安装全部依赖 + PyInstaller
-4. 执行打包
+3. 安装全部依赖 + PyInstaller（清华镜像源加速）
+4. 执行打包，模型文件自动复制到 dist/
 
-产出在 `dist\AIPUBG.exe`（约 260MB，包含模型和所有依赖）。
+产出在 `dist\AIPUBG.exe` + `dist\yolo26n.pt`。
 
 > **前提：** Windows 上已装 Python 3.11+（勾选 Add to PATH）
+
+### 方法二：GitHub Actions 自动构建
+
+Push 一个 `v*` tag，Actions 自动在 Windows runner 上构建并上传到 Release：
+
+```bash
+git tag v0.2.0
+git push origin main --tags
+```
+
+或者去 GitHub → Actions → "Build Windows EXE" → Run workflow 手动触发。
 
 ### 方法三：手动打包
 
