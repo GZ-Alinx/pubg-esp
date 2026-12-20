@@ -4,7 +4,9 @@ Usage (on a Windows machine with Python 3.11+):
     pip install pyinstaller
     python build_windows.py
 
-Output: dist/AIPUBG.exe  (~1.5 GB, includes torch + model)
+Output:
+    dist/AIPUBG.exe       (~250 MB, torch + ultralytics)
+    dist/yolo26n.pt       (model file, placed next to exe)
 """
 
 import os
@@ -23,27 +25,28 @@ def main():
         if p.exists():
             shutil.rmtree(p)
 
-    # Collect model files to bundle (only those that exist)
-    models_dir = ROOT / "_models"
-    models_dir.mkdir(exist_ok=True)
+    dist_dir = ROOT / "dist"
+    dist_dir.mkdir(parents=True, exist_ok=True)
+
+    # Collect model files: copy to dist/ (next to exe, not inside onefile)
     bundled_models = []
     for pt in ROOT.glob("*.pt"):
-        shutil.copy2(pt, models_dir / pt.name)
+        dest = dist_dir / pt.name
+        shutil.copy2(pt, dest)
         bundled_models.append(pt.name)
+        print(f"[model] {pt.name} -> dist/{pt.name}")
 
     # Ensure yolo26n.pt exists (required); warn if missing
     if "yolo26n.pt" not in bundled_models:
         print("[WARN] yolo26n.pt not found in project root!")
-        print("       Download from: https://github.com/ultralytics/assets/releases/download/v8.4.0/yolo26n.pt")
-        # Try to download it
-        import urllib.request
         url = "https://github.com/ultralytics/assets/releases/download/v8.4.0/yolo26n.pt"
-        dest = models_dir / "yolo26n.pt"
+        dest = dist_dir / "yolo26n.pt"
         try:
-            print(f"       Downloading {url} ...")
+            import urllib.request
+            print(f"[model] Downloading {url} ...")
             urllib.request.urlretrieve(url, str(dest))
             bundled_models.append("yolo26n.pt")
-            print("       Done.")
+            print("[model] Done.")
         except Exception as e:
             print(f"[ERROR] Download failed: {e}")
             sys.exit(1)
@@ -60,36 +63,19 @@ def main():
         "dxcam",
         "sounddevice",
         "PIL",
-        "PIL._imagingtk",
         "tkinter",
         "tkinter.ttk",
         "tkinter.filedialog",
         "tkinter.messagebox",
-        # Windows overlay (ctypes Win32)
         "ctypes",
         "ctypes.wintypes",
     ]
 
-    # Data files to include (models that were actually collected)
-    datas = [f"{models_dir}{os.sep}{m};." for m in bundled_models]
-
-    hidden_args = " ".join(f'--hidden-import="{m}"' for m in hidden_imports)
-    data_args = " ".join(f'--add-data="{d}"' for d in datas)
-
-    cmd = f"""pyinstaller --onefile \
-        --name "AIPUBG" \
-        --console \
-        --noconfirm \
-        {data_args} \
-        {" ".join(f'--hidden-import={m}' for m in hidden_imports)} \
-        --collect-all ultralytics \
-        --collect-submodules torch \
-        src/aipubg/__main__.py"""
-
+    print()
     print("=" * 60)
-    print("Building AIPUBG.exe (onefile)...")
+    print("Building AIPUBG.exe (onefile, model external)...")
+    print(f"Models: {', '.join(bundled_models)}")
     print("=" * 60)
-    print(cmd)
     print()
 
     result = subprocess.run(
@@ -98,7 +84,6 @@ def main():
          "--name", "AIPUBG",
          "--console",
          "--noconfirm",
-         *[f"--add-data={models_dir / m};." for m in bundled_models],
          *[f"--hidden-import={m}" for m in hidden_imports],
          "--collect-all", "ultralytics",
          "--collect-submodules", "torch",
@@ -106,16 +91,20 @@ def main():
         cwd=ROOT,
     )
 
-    # Cleanup temp models dir
-    shutil.rmtree(models_dir, ignore_errors=True)
-
     if result.returncode == 0:
-        exe = ROOT / "dist" / "AIPUBG.exe"
+        exe = dist_dir / "AIPUBG.exe"
         size_mb = exe.stat().st_size / (1024 * 1024) if exe.exists() else 0
-        print(f"\n✓ Build success: {exe}")
+        print(f"\n{'=' * 60}")
+        print(f"  BUILD SUCCESS")
+        print(f"  {exe}")
         print(f"  Size: {size_mb:.0f} MB")
+        for m in bundled_models:
+            mp = dist_dir / m
+            if mp.exists():
+                print(f"  {mp.name} ({mp.stat().st_size / (1024*1024):.1f} MB)")
+        print(f"{'=' * 60}")
     else:
-        print("\n✗ Build failed")
+        print("\n[ERROR] Build failed")
         sys.exit(1)
 
 

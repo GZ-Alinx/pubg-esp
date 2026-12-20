@@ -39,12 +39,21 @@ set PIP="%VENV_DIR%\Scripts\pip.exe"
 :: ---------- Step 2: Install dependencies ----------
 echo.
 echo [Step 2/4] Installing dependencies + PyInstaller...
-%PIP% install --upgrade pip >nul 2>&1
-%PIP% install -e ".[windows]" pyinstaller
+echo          (using Tsinghua mirror for speed)
+
+set MIRROR=-i https://pypi.tuna.tsinghua.edu.cn/simple --trusted-host pypi.tuna.tsinghua.edu.cn
+
+%PIP% install --upgrade pip %MIRROR% >nul 2>&1
+%PIP% install -e ".[windows]" pyinstaller %MIRROR% --timeout 120 --retries 5
 if !errorlevel! neq 0 (
-    echo [ERROR] Dependency install failed
-    pause
-    exit /b 1
+    echo.
+    echo [WARN] Tsinghua mirror failed, retrying with default PyPI...
+    %PIP% install -e ".[windows]" pyinstaller --timeout 60 --retries 3
+    if !errorlevel! neq 0 (
+        echo [ERROR] Dependency install failed
+        pause
+        exit /b 1
+    )
 )
 
 :: ---------- Step 3: Build exe ----------
@@ -70,6 +79,9 @@ if exist "dist\AIPUBG.exe" (
     echo    BUILD SUCCESS
     echo    Output: dist\AIPUBG.exe
     echo    Size: !EXE_MB! MB
+    if exist "dist\yolo26n.pt" (
+        echo    Model: dist\yolo26n.pt (bundled)
+    )
     echo  ============================================
 ) else (
     echo [WARN] dist\AIPUBG.exe not found, check logs
