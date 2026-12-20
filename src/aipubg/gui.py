@@ -24,7 +24,10 @@ from tkinter import ttk, filedialog, messagebox
 from typing import Callable
 
 from .config import Config
+from .logger import get_logger, setup_logging
 from .profiles import ProfileManager, config_to_dict, config_from_dict
+
+log = get_logger("gui")
 
 
 # --- Font constants -----------------------------------------------------------
@@ -197,6 +200,10 @@ class ControlPanel:
     """Main control panel window."""
 
     def __init__(self, cfg: Config | None = None):
+        setup_logging()  # ensure log file + console handlers exist early
+        log.info("=" * 60)
+        log.info("AIPUBG GUI starting")
+
         self.cfg = cfg or Config()
         self.pm = ProfileManager()
         self._pipeline_thread: threading.Thread | None = None
@@ -642,6 +649,7 @@ class ControlPanel:
         """Start the pipeline in a background thread."""
         if self._running:
             return
+        log.info("[gui] ▶ Start pressed")
         self._running = True
         self.btn_start.config(state=tk.DISABLED)
         self.btn_stop.config(state=tk.NORMAL)
@@ -653,6 +661,7 @@ class ControlPanel:
 
     def _stop(self):
         """Signal pipeline to stop."""
+        log.info("[gui] ■ Stop pressed")
         self._running = False
         self.btn_start.config(state=tk.NORMAL)
         self.btn_stop.config(state=tk.DISABLED)
@@ -664,6 +673,7 @@ class ControlPanel:
             from .pipeline import run as pipeline_run
             import argparse
 
+            log.info("[gui] building pipeline Namespace...")
             # Build a Namespace from current GUI state
             ns = argparse.Namespace(
                 source="screen",
@@ -709,11 +719,12 @@ class ControlPanel:
                     weapon=status.get("weapon") or "—",
                 )
 
+            log.info("[gui] launching pipeline thread")
             pipeline_run(self.cfg, ns, status_callback=_status_cb)
         except Exception as e:
             import traceback
             tb = traceback.format_exc()
-            print(f"[gui] pipeline error: {e}\n{tb}")
+            log.error("[gui] pipeline error: %s\n%s", e, tb)
         finally:
             self.root.after(0, self._on_pipeline_done)
 

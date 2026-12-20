@@ -13,6 +13,8 @@ def _is_frozen() -> bool:
 
 if _is_frozen():
     # PyInstaller exe: launch GUI control panel
+    from aipubg.logger import setup_logging
+    setup_logging()
     from aipubg.gui import ControlPanel
     cp = ControlPanel()
     cp.run()

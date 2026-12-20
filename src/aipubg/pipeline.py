@@ -34,9 +34,12 @@ from .audio_bearing import AudioBearingAnalyzer, SoundEventRing, start_loopback_
 from .capture import get_source
 from .config import Config
 from .detector import PlayerDetector
+from .logger import get_logger
 from .overlay import PreviewWindow, draw_frame, make_overlay_frame
 from .recoil import RecoilCompensator
 from .weapon_detect import WeaponDetectConfig, WeaponDetector
+
+log = get_logger("pipeline")
 
 
 def build_cfg(args: argparse.Namespace) -> Config:
@@ -153,26 +156,34 @@ def run(cfg: Config, args: argparse.Namespace, status_callback=None) -> None:
     status_callback: optional callable(status_dict) invoked every ~2s with keys:
         fps, targets, sounds, firing, weapon — for GUI live display.
     """
+    log.info("=" * 60)
+    log.info("AIPUBG pipeline starting")
+    log.info("  source=%s  model=%s  conf=%.2f  imgsz=%d  device=%s",
+             args.source, cfg.model, cfg.conf, cfg.imgsz, cfg.device or "auto")
+    log.info("  detect_every=%d  audio=%s  aim=%s  recoil=%s  overlay=%s  preview=%s",
+             cfg.detect_every_n_frames, args.audio, args.aim, args.recoil,
+             args.overlay, args.preview)
+
     src = get_source(args.source, image_path=args.image, monitor=args.monitor,
                      video_path=getattr(args, "video", None))
 
-    print(f"[capture] {src.name}")
+    log.info("[capture] %s", src.name)
     detector = PlayerDetector(cfg)
-    print(f"[model]   {cfg.model}  conf={cfg.conf} imgsz={cfg.imgsz} device={cfg.device or 'auto'}")
+    log.info("[model]   loaded %s  (names=%d classes)", cfg.model, len(detector.names))
 
     ring: SoundEventRing | None = None
     if args.audio:
         analyzer = AudioBearingAnalyzer(cfg)
         ring = SoundEventRing()
+        log.info("[audio]   enabled  sr=%d  win=%dms  kind_win=%dms",
+                 cfg.sample_rate, cfg.window_ms, cfg.kind_window_ms)
         if getattr(args, "video", None):
-            # offline replay: decode the file's track and feed it on the video
-            # timeline (same shape as loopback blocks), no live capture thread.
             from .capture.video import VideoSource, decode_audio
 
             assert isinstance(src, VideoSource)
             audio = decode_audio(args.video, cfg.sample_rate)
             if len(audio) == 0:
-                print("[audio]   file has no track — bearing off")
+                log.warning("[audio]   file has no track — bearing off")
                 ring = None
             else:
                 win = analyzer.win
@@ -186,10 +197,10 @@ def run(cfg: Config, args: argparse.Namespace, status_callback=None) -> None:
                             ring.push(ev)
 
                 threading.Thread(target=_feed, daemon=True).start()
-                print(f"[audio]   file track {len(audio)/sr:.1f}s feeding on video timeline")
+                log.info("[audio]   file track %.1fs feeding on video timeline", len(audio) / sr)
         else:
             start_loopback_capture(analyzer, ring, device=args.audio_device)
-            print(f"[audio]   loopback capture started (device={args.audio_device})")
+            log.info("[audio]   loopback capture started (device=%s)", args.audio_device)
 
     aim: AimController | None = None
     injector: MouseInjector | None = None
@@ -205,8 +216,8 @@ def run(cfg: Config, args: argparse.Namespace, status_callback=None) -> None:
             max_counts_per_tick=cfg.max_counts_per_tick,
         ))
         injector = MouseInjector()
-        print(f"[aim]     assist on (strategy={args.aim_strategy} "
-              f"sens=({args.sens_x},{args.sens_y}) zoom={args.scope_zoom})")
+        log.info("[aim]     assist on  strategy=%s  sens=(%.2f,%.2f)  zoom=%.1f",
+                 args.aim_strategy, args.sens_x, args.sens_y, args.scope_zoom)
 
     recoil: RecoilCompensator | None = None
     firing_det: FiringDetector | None = None
@@ -221,15 +232,14 @@ def run(cfg: Config, args: argparse.Namespace, status_callback=None) -> None:
         if ring is not None:
             chans.append("audio")
         chans.append("pixel")
-        print("[recoil]  compensation on "
-              f"(spray={cfg.spray_pattern} blend={cfg.spray_blend} "
-              f"firing={'|'.join(chans)})")
+        log.info("[recoil]  compensation on  spray=%s  blend=%.2f  firing=%s",
+                 cfg.spray_pattern, cfg.spray_blend, "|".join(chans))
 
     # weapon auto-detect (v0.3)
     wd: WeaponDetector | None = None
     if getattr(args, "weapon_detect", True):
         wd = WeaponDetector(WeaponDetectConfig())
-        print("[weapon]  auto-detect on")
+        log.info("[weapon]  auto-detect on")
 
     overlay_win = None
     if args.overlay:
@@ -238,7 +248,6 @@ def run(cfg: Config, args: argparse.Namespace, status_callback=None) -> None:
         if init_frame is not None:
             h, w = init_frame.shape[:2]
         else:
-            # dxcam cold start — grab a few times or use default 1920x1080
             for _ in range(10):
                 time.sleep(0.05)
                 init_frame = src.read()
@@ -246,10 +255,10 @@ def run(cfg: Config, args: argparse.Namespace, status_callback=None) -> None:
                     h, w = init_frame.shape[:2]
                     break
             else:
-                print("[overlay] dxcam cold start, using 1920x1080 default")
+                log.warning("[overlay] dxcam cold start, using 1920x1080 default")
                 h, w = 1920, 1080
         overlay_win = OverlayWindow(geometry=(w, h))
-        print("[overlay] transparent topmost window up")
+        log.info("[overlay] transparent topmost window up (%dx%d)", w, h)
 
     dets = []
     frame_no = 0
@@ -262,7 +271,7 @@ def run(cfg: Config, args: argparse.Namespace, status_callback=None) -> None:
             try:
                 frame = src.read()
             except StopIteration:
-                print(f"[capture] source ended after {frame_no} frames")
+                log.info("[capture] source ended after %d frames", frame_no)
                 break
             if frame is None:
                 # dxcam cold start or no new frame — skip this tick
@@ -324,8 +333,9 @@ def run(cfg: Config, args: argparse.Namespace, status_callback=None) -> None:
             fps_n += 1
             if time.time() - fps_t0 >= 2.0:
                 cur_fps = fps_n / (time.time() - fps_t0)
-                print(f"[fps]     {cur_fps:.1f}  "
-                      f"targets={len(dets)} sounds={len(events)}")
+                log.info("[fps]     %.1f  targets=%d  sounds=%d  firing=%s  weapon=%s",
+                         cur_fps, len(dets), len(events), firing_now,
+                         current_weapon or (wd.current_name if wd else None))
                 if status_callback is not None:
                     try:
                         status_callback({
@@ -341,7 +351,7 @@ def run(cfg: Config, args: argparse.Namespace, status_callback=None) -> None:
 
             if args.headless and not args.preview:
                 cv2.imwrite(args.save or "out.jpg", out)
-                print(f"[save]    {args.save or 'out.jpg'}")
+                log.info("[save]    %s", args.save or "out.jpg")
                 break
 
             if overlay_win is not None:
@@ -355,13 +365,17 @@ def run(cfg: Config, args: argparse.Namespace, status_callback=None) -> None:
             else:
                 time.sleep(0.005)
     except KeyboardInterrupt:
-        pass
+        log.info("[pipeline] interrupted by user")
+    except Exception as e:
+        import traceback
+        log.error("[pipeline] crash: %s\n%s", e, traceback.format_exc())
     finally:
         src.close()
         if preview:
             preview.close()
         if overlay_win is not None:
             overlay_win.close()
+        log.info("[pipeline] stopped after %d frames", frame_no)
 
 
 def main(argv: list[str] | None = None) -> None:

@@ -49,6 +49,9 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from .config import Config
+from .logger import get_logger
+
+log = get_logger("audio")
 
 
 @dataclass
@@ -276,11 +279,13 @@ def _find_loopback_device() -> int | None:
                 pass
 
         if candidates:
-            print(f"[audio]   auto-detected loopback device #{candidates[0]} "
-                  f"({devices[candidates[0]].get('name', '?')})")
+            log.info("[loopback] auto-detected device #%d (%s)",
+                     candidates[0], devices[candidates[0]].get("name", "?"))
             return candidates[0]
+        else:
+            log.warning("[loopback] no loopback device found by keyword or WASAPI match")
     except Exception as e:
-        print(f"[audio]   loopback detection failed: {e}")
+        log.error("[loopback] detection failed: %s", e)
 
     return None
 
@@ -306,8 +311,8 @@ def start_loopback_capture(
     if resolved_device is None and sys.platform == "win32":
         resolved_device = _find_loopback_device()
         if resolved_device is None:
-            print("[audio]   WARNING: no loopback device found, using default input")
-            print("[audio]          (may capture mic instead of game audio)")
+            log.warning("[loopback] no loopback device found, using default input")
+            log.warning("[loopback] (may capture mic instead of game audio)")
 
     def _cb(indata, frames, time_info, status):  # noqa: ANN001, ANN202
         ev = analyzer.process_block(np.asarray(indata))

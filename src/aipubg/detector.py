@@ -7,6 +7,9 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from .config import Config
+from .logger import get_logger
+
+log = get_logger("detector")
 
 
 @dataclass
@@ -75,7 +78,10 @@ class PlayerDetector:
 
         self.cfg = cfg or Config()
         model_path = _resolve_model_path(self.cfg.model)
+        log.info("[detector] loading model: %s", model_path)
         self.model = YOLO(model_path)
+        log.info("[detector] model loaded  names=%d classes  device=%s",
+                 len(self.model.names), cfg.device or "auto")
         self._next_tid = 1
         self._last_boxes: list[Detection] = []
 
