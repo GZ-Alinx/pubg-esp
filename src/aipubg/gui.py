@@ -466,6 +466,27 @@ class ControlPanel:
                                     command=lambda v: setattr(self.cfg, 'max_counts_per_tick', v))
         self.sl_max_counts.pack(fill=tk.X, padx=16, pady=5)
 
+        SectionHeader(f, "准星样式").pack(fill=tk.X, padx=16, pady=(14, 6))
+
+        crosshair_options = ["cross", "box", "dot"]
+        crosshair_labels = {"cross": "十字线（四线带间隙）", "box": "小方框", "dot": "圆点"}
+
+        self.dd_crosshair = Dropdown(f, "屏幕中心准星样式", crosshair_options,
+                                     default=getattr(self.cfg, 'crosshair_style', 'cross'))
+        self.dd_crosshair.combo['values'] = [crosshair_labels[s] for s in crosshair_options]
+        current_ch_label = crosshair_labels.get(self.dd_crosshair.var.get(), "十字线（四线带间隙）")
+        self.dd_crosshair.var.set(current_ch_label)
+
+        def _on_crosshair_change(selected: str):
+            for k, v in crosshair_labels.items():
+                if selected == v:
+                    setattr(self.cfg, 'crosshair_style', k)
+                    return
+            setattr(self.cfg, 'crosshair_style', selected)
+
+        self.dd_crosshair.combo.bind("<<ComboboxSelected>>", lambda e: _on_crosshair_change(self.dd_crosshair.get()))
+        self.dd_crosshair.pack(fill=tk.X, padx=16, pady=5)
+
     def _build_recoil_tab(self, nb):
         f = tk.Frame(nb, bg=BG_CARD)
         nb.add(f, text=" 压枪/弹道 ")
@@ -675,6 +696,12 @@ class ControlPanel:
 
             log.info("[gui] building pipeline Namespace...")
             # Build a Namespace from current GUI state
+            # Resolve trigger key: user's choice in recoil tab, or default to
+            # left-click when aim is on (so aim assist gates on fire button).
+            tk_val = self._trigger_key_value()
+            if tk_val is None and self.chk_aim_on.get():
+                tk_val = "left"   # sensible default: gate aim on LMB
+
             ns = argparse.Namespace(
                 source="screen",
                 image=None,
@@ -693,9 +720,10 @@ class ControlPanel:
                 sens_y=self.sl_sens_y.get(),
                 scope_zoom=self.sl_scope_zoom.get(),
                 aim_inject=True,  # GUI mode: inject when aim toggle is on
+                aim_trigger_key=tk_val,  # gate aim inject on this button
                 recoil=self.chk_recoil_on.get(),
                 recoil_inject=True,  # GUI mode: inject when recoil toggle is on
-                trigger_key=self._trigger_key_value(),
+                trigger_key=tk_val,
                 spray=self.cfg.spray_pattern,
                 spray_blend=self.cfg.spray_blend,
                 weapon_detect=self.chk_weapon_detect.get(),

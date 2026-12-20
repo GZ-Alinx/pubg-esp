@@ -280,6 +280,14 @@ def run(cfg: Config, args: argparse.Namespace, status_callback=None) -> None:
     fps_t0, fps_n = time.time(), 0
     preview = PreviewWindow() if args.preview else None
 
+    # Overlay dirty tracking: only push a new overlay frame when something
+    # actually changed (bbox positions moved, events appeared/disappeared).
+    # This avoids redundant UpdateLayeredWindow calls that cause flicker.
+    # We hash the bbox coordinates so we detect position changes even when
+    # the count stays the same.
+    _prev_overlay_sig: str = ""   # signature of last drawn overlay state
+    _overlay_dirty = True         # first frame always draws (crosshair)
+
     try:
         while True:
             t0 = time.time()
@@ -296,8 +304,10 @@ def run(cfg: Config, args: argparse.Namespace, status_callback=None) -> None:
             h, w = frame.shape[:2]
 
             # detect every N frames; reuse last boxes in between
+            detected_this_tick = False
             if frame_no % cfg.detect_every_n_frames == 1 or not dets:
                 dets = detector.detect(frame)
+                detected_this_tick = True
 
             events = ring.active(cfg.event_ttl_s) if ring else []
 
@@ -314,9 +324,6 @@ def run(cfg: Config, args: argparse.Namespace, status_callback=None) -> None:
                     else:
                         # no trigger key configured — inject every frame (--aim-inject only)
                         should_inject = True
-                elif args.preview and not args.aim_inject:
-                    # preview mode without --aim-inject: log only, don't move
-                    pass
 
                 if should_inject and (dx != 0 or dy != 0):
                     injector.move(dx, dy)
@@ -377,8 +384,23 @@ def run(cfg: Config, args: argparse.Namespace, status_callback=None) -> None:
                 log.info("[save]    %s", args.save or "out.jpg")
                 break
 
+            # --- Overlay update (dirty-gated by content signature) ---
+            # Build a lightweight signature from bbox coords + event count.
+            # Only redraw when the visual content actually changes — avoids
+            # redundant UpdateLayeredWindow calls that cause compositor flicker.
             if overlay_win is not None:
-                overlay_win.update(make_overlay_frame(frame, dets, events, cfg))
+                sig_parts = [f"{d.tid}:{d.x1},{d.y1},{d.x2},{d.y2}" for d in dets]
+                sig_parts.append(f"ev:{len(events)}")
+                cur_sig = "|".join(sig_parts)
+
+                if cur_sig != _prev_overlay_sig:
+                    _overlay_dirty = True
+                    _prev_overlay_sig = cur_sig
+
+                if _overlay_dirty:
+                    overlay_win.update(make_overlay_frame(frame, dets, events, cfg))
+                    _overlay_dirty = False
+                # pump is cheap — always call to keep the window alive
                 if not overlay_win.pump():
                     break
 

@@ -376,11 +376,12 @@ class _MacOverlayWindow:
         # BGR → RGB
         rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
 
-        # Build RGBA: transparent where all channels < 8 (black bg)
+        # Per-pixel alpha from brightness (smooth ramp for anti-aliased lines)
         rgba = np.empty((h, w, 4), dtype=np.uint8)
-        mask = np.any(rgb > 8, axis=2)
+        brightness = np.max(rgb, axis=2).astype(np.float32) / 255.0
+        a = brightness * 0.92
         rgba[..., :3] = rgb
-        rgba[..., 3] = mask.astype(np.uint8) * 255
+        rgba[..., 3] = (a * 255).astype(np.uint8)
 
         # Encode as PNG in memory
         img = Image.fromarray(rgba)
@@ -497,12 +498,13 @@ class _Win32OverlayWindow:
         self._bits_size = w * h * 4
 
         # --- Create layered window ---
-        WS_EX_LAYERED = 0x00080000
-        WS_POPUP = 0x80000000
-        GWL_EXSTYLE = -20
+        WS_EX_LAYERED    = 0x00080000
+        WS_EX_TRANSPARENT = 0x00000020   # click-through: mouse passes to game
+        WS_EX_TOPMOST    = 0x00000008
+        WS_POPUP         = 0x80000000
 
         self._hwnd = user32.CreateWindowExW(
-            WS_EX_LAYERED,
+            WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST,
             "STATIC",          # window class (no interaction needed)
             "aipubg-overlay",
             WS_POPUP,
@@ -539,23 +541,27 @@ class _Win32OverlayWindow:
         if w != self._w or h != self._h:
             return  # skip mismatched frames for now
 
-        # BGR → BGRA with per-pixel alpha
+        # BGR → BGRA with per-pixel alpha (premultiplied for UpdateLayeredWindow)
         rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
-        mask = np.any(rgb > 8, axis=2)  # non-black pixels are visible
 
-        # Build premultiplied BGRA (UpdateLayeredWindow expects this)
+        # Per-pixel alpha: use actual brightness as alpha so ESP lines are
+        # semi-transparent and black background is fully transparent.
+        # max(R,G,B) gives a natural alpha ramp for anti-aliased lines.
+        brightness = np.max(rgb, axis=2).astype(np.float32) / 255.0
+
+        # Build premultiplied BGRA (UpdateLayeredWindow with AC_SRC_ALPHA)
         bgra = np.empty((h, w, 4), dtype=np.uint8)
-        alpha = mask.astype(np.float32) * 0.92  # slight transparency for ESP lines
-        bgra[..., 0] = (rgb[..., 2] * alpha).astype(np.uint8)   # B premultiplied
-        bgra[..., 1] = (rgb[..., 1] * alpha).astype(np.uint8)   # G premultiplied
-        bgra[..., 2] = (rgb[..., 0] * alpha).astype(np.uint8)   # R premultiplied
-        bgra[..., 3] = (alpha * 255).astype(np.uint8)            # A
+        a = brightness * 0.92   # slight transparency cap for ESP lines
+        bgra[..., 0] = (rgb[..., 2].astype(np.float32) * a).astype(np.uint8)  # B premul
+        bgra[..., 1] = (rgb[..., 1].astype(np.float32) * a).astype(np.uint8)  # G premul
+        bgra[..., 2] = (rgb[..., 0].astype(np.float32) * a).astype(np.uint8)  # R premul
+        bgra[..., 3] = (a * 255).astype(np.uint8)                            # A
 
         # Copy pixel data to DIB section
         src = bgra.ctypes.data_as(ctypes.c_void_p)
         ctypes.memmove(self._bits_ptr, src, self._bits_size)
 
-        # UpdateLayeredWindow
+        # UpdateLayeredWindow with per-pixel alpha
         class POINT(ctypes.Structure):
             _fields_ = [("x", wintypes.LONG), ("y", wintypes.LONG)]
 
@@ -576,7 +582,7 @@ class _Win32OverlayWindow:
 
         bf = BLENDFUNCTION()
         bf.BlendOp = 0       # AC_SRC_OVER
-        bf.AlphaFormat = 0   # AC_SRC_ALPHA (premultiplied)
+        bf.AlphaFormat = 1   # AC_SRC_ALPHA — use per-pixel alpha from DIB
         bf.SrcConstant = 255
         bf.DestConstant = 0
 
@@ -589,7 +595,7 @@ class _Win32OverlayWindow:
             ctypes.byref(sz),
             self._hdc_mem,
             ctypes.byref(pt_src),
-            0,                    # DC color
+            0,                    # DC color key (unused with ULW_ALPHA)
             ctypes.byref(bf),
             ULW_ALPHA)
 
@@ -653,7 +659,8 @@ class _TkOverlayWindow:
 
         rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
         # paint near-black pixels to the key color so they become transparent
-        mask = np.all(rgb < 8, axis=2)
+        brightness = np.max(rgb, axis=2)
+        mask = brightness < 8   # very dark → transparent via chroma key
         rgb[mask] = (1, 1, 1)
         img = Image.fromarray(rgb)
         self._img_ref = ImageTk.PhotoImage(img)
