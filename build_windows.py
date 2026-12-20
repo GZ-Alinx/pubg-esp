@@ -100,6 +100,8 @@ def main():
          *[f"--hidden-import={m}" for m in hidden_imports],
          "--collect-all", "ultralytics",
          "--collect-submodules", "torch",
+         "--collect-submodules", "aipubg",
+         "--paths", str(ROOT / "src"),
          "src/aipubg/__main__.py"],
         cwd=ROOT,
     )

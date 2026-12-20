@@ -22,7 +22,11 @@ from typing import Iterable, Sequence
 import cv2
 import numpy as np
 
-from .audio_bearing import SoundEvent
+try:
+    from .audio_bearing import SoundEvent
+except ImportError:
+    SoundEvent = None  # type: ignore[assignment,misc]
+
 from .config import Config
 from .detector import Detection
 

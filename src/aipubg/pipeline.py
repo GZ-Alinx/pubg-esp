@@ -30,7 +30,6 @@ import cv2
 import numpy as np
 
 from .aim import AimConfig, AimController, MouseInjector
-from .audio_bearing import AudioBearingAnalyzer, SoundEventRing, start_loopback_capture
 from .capture import get_source
 from .config import Config
 from .detector import PlayerDetector
@@ -38,6 +37,13 @@ from .logger import get_logger
 from .overlay import PreviewWindow, draw_frame, make_overlay_frame
 from .recoil import RecoilCompensator
 from .weapon_detect import WeaponDetectConfig, WeaponDetector
+
+# Audio bearing — optional (may not be bundled in all builds)
+try:
+    from .audio_bearing import AudioBearingAnalyzer, SoundEventRing, start_loopback_capture
+    _HAS_AUDIO = True
+except ImportError:
+    _HAS_AUDIO = False
 
 log = get_logger("pipeline")
 
@@ -171,8 +177,8 @@ def run(cfg: Config, args: argparse.Namespace, status_callback=None) -> None:
     detector = PlayerDetector(cfg)
     log.info("[model]   loaded %s  (names=%d classes)", cfg.model, len(detector.names))
 
-    ring: SoundEventRing | None = None
-    if args.audio:
+    ring = None
+    if args.audio and _HAS_AUDIO:
         analyzer = AudioBearingAnalyzer(cfg)
         ring = SoundEventRing()
         log.info("[audio]   enabled  sr=%d  win=%dms  kind_win=%dms",
