@@ -67,8 +67,21 @@ def main():
         "tkinter.ttk",
         "tkinter.filedialog",
         "tkinter.messagebox",
+        "tkinter.simpledialog",
         "ctypes",
         "ctypes.wintypes",
+        # aipubg submodules (ensure all bundled)
+        "aipubg",
+        "aipubg.config",
+        "aipubg.logger",
+        "aipubg.profiles",
+        "aipubg.gui",
+        "aipubg.pipeline",
+        "aipubg.detector",
+        "aipubg.overlay",
+        "aipubg.audio_bearing",
+        "aipubg.aim",
+        "aipubg.recoil",
     ]
 
     print()
