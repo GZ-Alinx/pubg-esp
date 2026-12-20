@@ -9,10 +9,14 @@ dependencies = [
     "mss>=9.0",
     "numpy>=1.26",
     "sounddevice>=0.4",
+    "pillow>=10.0",
     "imageio-ffmpeg==0.8.2",
 ]
 
 [project.optional-dependencies]
+windows = [
+    "dxcam>=0.0.5",
+]
 macos = [
     "pyobjc-core>=10.0",
     "pyobjc-framework-Cocoa>=10.0",

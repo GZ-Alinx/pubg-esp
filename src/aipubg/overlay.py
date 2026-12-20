@@ -1,11 +1,14 @@
-"""Drawing layer: ESP boxes/outlines on frames + bearing arrows for sounds.
+"""Overlay rendering: ESP drawing, preview window, and transparent topmost overlay.
 
-Two modes:
-  * draw_frame(frame, dets, events) -> annotated BGR copy (pure cv2, used by
-    the preview window and headless save).
-  * OverlayWindow: always-on-top transparent overlay over the game.
-      - Windows: tkinter with -transparentcolor (borderless-window mode in PUBG).
-      - macOS:   pyobjc NSWindow with layer-backed CGImage contents.
+Three output modes:
+  * PreviewWindow — cv2.imshow debug window (main thread only on macOS)
+  * _MacOverlayWindow — pyobjc NSWindow borderless + layer-backed CGImage
+  * _Win32OverlayWindow — ctypes Win32 layered window (UpdateLayeredWindow)
+
+Public API:
+  draw_frame(frame, dets, events, cfg) -> annotated BGR frame
+  make_overlay_frame(...)              -> key-color bg for transparency
+  OverlayWindow(geometry=...)          -> factory (macOS/Windows auto-select)
 """
 
 from __future__ import annotations
@@ -24,246 +27,216 @@ from .config import Config
 from .detector import Detection
 
 
-# ---------------------------------------------------------------- drawing ---
+# -------------------------------------------------------- ESP drawing --------
 
 def draw_esp_box(img: np.ndarray, d: Detection, cfg: Config) -> None:
-    """Corner-accent ESP box (style of classic CS/PUBG corner boxes)."""
-    x1, y1, x2, y2 = d.x1, d.y1, d.x2, d.y2
-    w, h = x2 - x1, y2 - y1
-    c = max(4, int(min(w, h) * cfg.corner_len_ratio))
-    t = cfg.outline_thickness
-    col = cfg.box_color
+    """Draw detection box (corner style or full rect)."""
+    x1, y1, x2, y2 = d.bbox
+    color = (0, 255, 80) if d.cls_id == 0 else (80, 200, 255)  # person=green
+    thickness = max(1, img.shape[1] // 640)
 
-    for (cx, cy, dx, dy) in ((x1, y1, 1, 1), (x2, y1, -1, 1),
-                             (x1, y2, 1, -1), (x2, y2, -1, -1)):
-        cv2.line(img, (cx, cy), (cx + dx * c, cy), col, t)
-        cv2.line(img, (cx, cy), (cx, cy + dy * c), col, t)
+    style = getattr(cfg, 'overlay_style', 'box')
+    if style == "skeleton":
+        return  # skeleton mode draws bones instead of box
 
-    # distance estimate -> label (fake but useful: box height ~ 1/distance)
-    if h > 0:
-        dist_m = max(1.0, int(35000.0 / h))
-        cv2.putText(img, f"{dist_m}m", (x1 + 4, y1 - 6),
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.45, col, 1, cv2.LINE_AA)
+    if style == "corner":
+        # corner brackets (四角描边)
+        bw = x2 - x1
+        bh = y2 - y1
+        arm_x = max(bw // 4, 8)
+        arm_y = max(bh // 6, 8)
+        t = thickness + 1
+        # top-left
+        cv2.line(img, (x1, y1), (x1 + arm_x, y1), color, t)
+        cv2.line(img, (x1, y1), (x1, y1 + arm_y), color, t)
+        # top-right
+        cv2.line(img, (x2, y1), (x2 - arm_x, y1), color, t)
+        cv2.line(img, (x2, y1), (x2, y1 + arm_y), color, t)
+        # bottom-left
+        cv2.line(img, (x1, y2), (x1 + arm_x, y2), color, t)
+        cv2.line(img, (x1, y2), (x1, y2 - arm_y), color, t)
+        # bottom-right
+        cv2.line(img, (x2, y2), (x2 - arm_x, y2), color, t)
+        cv2.line(img, (x2, y2), (x2, y2 - arm_y), color, t)
+    else:
+        # full box
+        cv2.rectangle(img, (x1, y1), (x2, y2), color, thickness + 1)
+
+    # label
+    cx = (x1 + x2) // 2
+    label = f"{d.cls_name} {d.conf:.0%}" if d.cls_name else f"{d.conf:.0%}"
+    cv2.putText(img, label, (cx - 20, y1 - 6), cv2.FONT_HERSHEY_SIMPLEX,
+                0.45, color, 1, cv2.LINE_AA)
 
 
 def draw_bearing_arrows(img: np.ndarray, events: Sequence[SoundEvent],
-                        cfg: Config, now: float | None = None) -> None:
-    """Ring of arrows around screen center pointing at sound bearings.
-
-    `now` is the current clock used for fade — pass video time when replaying a
-    file offline (event timestamps then live on that same timeline).
-    """
+                        cfg: Config) -> None:
+    """Draw directional arrows at screen edges for sound events."""
     h, w = img.shape[:2]
     cx, cy = w // 2, h // 2
-    r = cfg.arrow_len
-    now = now if now is not None else time.time()
 
     for ev in events:
-        # bearing -90..+90 -> angle on screen (0=up/forward)
-        ang = math.radians(ev.bearing_deg)
-        tip_x = int(cx + r * math.sin(ang))
-        tip_y = int(cy - r * math.cos(ang))
-        base_x = int(cx + (r - 26) * math.sin(ang))
-        base_y = int(cy - (r - 26) * math.cos(ang))
+        bearing = ev.bearing_deg  # -90..+90 (left..right)
+        intensity = min(ev.intensity / 0.5, 1.0)
+        alpha = max(0.3, intensity)
 
-        col = cfg.gunshot_color if ev.kind == "gunshot" else cfg.footstep_color
-        # fade with age
-        age = now - ev.t
-        alpha = max(0.15, 1.0 - age / cfg.event_ttl_s)
-        col = tuple(int(c * alpha + bg * (1 - alpha)) for c, bg in zip(col, (20, 20, 20)))
+        # arrow position on a circle around center
+        radius = min(w, h) * 0.42
+        angle_rad = math.radians(bearing - 90)  # 0=top
+        ax = int(cx + radius * math.cos(angle_rad))
+        ay = int(cy + radius * math.sin(angle_rad))
 
-        cv2.line(img, (base_x, base_y), (tip_x, tip_y), col, 3, cv2.LINE_AA)
-        # arrow head: two short strokes back from the tip
-        for side in (-1, 1):
-            hx = int(tip_x - 14 * math.sin(ang + side * 0.5))
-            hy = int(tip_y + 14 * math.cos(ang + side * 0.5))
-            cv2.line(img, (tip_x, tip_y), (hx, hy), col, 3, cv2.LINE_AA)
+        # draw triangle arrow pointing outward
+        size = max(12, min(w, h) // 40)
+        color = (50, 200 * alpha, 255 * alpha)
+        pts = np.array([
+            [ax + int(size * math.cos(angle_rad)),
+             ay + int(size * math.sin(angle_rad))],
+            [ax + int(size * 0.6 * math.cos(angle_rad + 2.3)),
+             ay + int(size * 0.6 * math.sin(angle_rad + 2.3))],
+            [ax + int(size * 0.6 * math.cos(angle_rad - 2.3)),
+             ay + int(size * 0.6 * math.sin(angle_rad - 2.3))],
+        ], dtype=np.int32)
+        cv2.fillPoly(img, [pts], color)
 
-        # degree readout at the tip: "L72" / "R48" — turn your view this far;
-        # rear sources (HRTF cue) get a "B" suffix so you know to keep turning
-        if cfg.show_bearing_label:
-            side = "L" if ev.bearing_deg < 0 else "R"
-            label = f"{side}{abs(ev.bearing_deg):.0f}"
-            if ev.front is False:
-                label += "B"
-            tw, th = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.55, 2)[0]
-            lx = int(np.clip(tip_x - tw // 2, 4, w - tw - 4))
-            ly = int(np.clip(tip_y - 10, th + 6, h - 6))
-            cv2.putText(img, label, (lx, ly), cv2.FONT_HERSHEY_SIMPLEX,
-                        0.55, col, 2, cv2.LINE_AA)
-
-    # legend under the ring: which colour is which source (+ rear marker)
-    if events and cfg.show_bearing_label:
-        kinds = {ev.kind for ev in events}
-        lx, ly = cx - r, cy + r + 26
-        for kind in ("gunshot", "footstep"):
-            if kind not in kinds:
-                continue
-            txt = "GUNSHOT" if kind == "gunshot" else "FOOTSTEP"
-            col = cfg.gunshot_color if kind == "gunshot" else cfg.footstep_color
-            cv2.putText(img, txt, (lx, ly), cv2.FONT_HERSHEY_SIMPLEX,
-                        0.5, col, 1, cv2.LINE_AA)
-            lx += int(cv2.getTextSize(txt, cv2.FONT_HERSHEY_SIMPLEX, 0.5, 1)[0][0]) + 18
-        if any(ev.front is False for ev in events):
-            txt = "B=BEHIND"
-            cv2.putText(img, txt, (lx, ly), cv2.FONT_HERSHEY_SIMPLEX,
-                        0.5, (160, 160, 160), 1, cv2.LINE_AA)
+        # kind label
+        if ev.kind:
+            cv2.putText(img, ev.kind[:4], (ax - 10, ay + size + 14),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.4, color, 1, cv2.LINE_AA)
 
 
 def draw_skeleton(img: np.ndarray, d: Detection, cfg: Config) -> None:
-    """Human skeleton ESP — adaptive keypoints from detection box.
+    """Draw stick-figure skeleton from detection bbox proportions."""
+    x1, y1, x2, y2 = d.bbox
+    bw = x2 - x1
+    bh = y2 - y1
 
-    Adapts to partial-body detections (e.g. upper body only when legs are
-    cut off by frame edge or occlusion). Uses the box aspect ratio and a
-    heuristic on how much of the full body is likely visible:
-
-      * Full body (tall/narrow box, h/w > 2.0): draw all joints head→feet
-      * Upper body only (wider/shorter box): stop at hip level, skip knees/feet
-      * Very short box (head+torso only): stop at chest, skip hands too
-
-    Keypoint fractions are relative to the detection box, not the screen.
-    """
-    x1, y1, x2, y2 = d.x1, d.y1, d.x2, d.y2
-    w, h = x2 - x1, y2 - y1
-    cx = (x1 + x2) // 2
-    col = cfg.skeleton_color
-    t = max(1, cfg.outline_thickness - 1)
-
-    # --- Determine body coverage from aspect ratio + frame bounds ---
-    # A full standing person in a tight box has h/w ≈ 2.5–4.0
-    # Upper-body-only detection: h/w ≈ 1.0–1.8 (wider relative to height)
-    # Also check if the box bottom is near/past the frame edge — if so, feet
-    # may be clipped even though the aspect ratio suggests full body.
-    aspect = h / max(w, 1)
-    img_h = img.shape[0]
-
-    # If box extends to within 5% of frame bottom, legs may be clipped
-    near_bottom = y2 >= img_h * 0.95
-
-    if aspect >= 2.2 and not near_bottom:
-        coverage = "full"       # head to feet visible
-    elif aspect >= 1.3 or (aspect >= 2.2 and near_bottom):
-        coverage = "upper"      # head to hip, no legs below
-    else:
-        coverage = "torso"      # very short box — head + chest only
+    if bw < 5 or bh < 10:
+        return  # too small to bother
 
     def pt(fy: float, fx_off: float = 0.0) -> tuple[int, int]:
-        """Point at fraction fy of height, offset by fx_off * width from center."""
-        return (int(cx + fx_off * w), int(y1 + fy * h))
+        """Point at vertical fraction fy from top, horizontal offset fx_off."""
+        px = (x1 + x2) // 2 + int(bw * fx_off)
+        py = y1 + int(bh * fy)
+        return (px, py)
 
-    # --- Keypoints (always computed; we just skip drawing some) ---
-    head   = pt(0.12)
-    neck   = pt(0.18)
-    l_sh   = pt(0.22, -0.15)
-    r_sh   = pt(0.22,  0.15)
-    l_elb  = pt(0.40, -0.22)
-    r_elb  = pt(0.40,  0.22)
-    l_hand = pt(0.55, -0.28)
-    r_hand = pt(0.55,  0.28)
-    hip    = pt(0.60)           # slightly lower for better proportions
-    l_knee = pt(0.78, -0.10)
-    r_knee = pt(0.78,  0.10)
-    l_foot = pt(0.95, -0.12)
-    r_foot = pt(0.95,  0.12)
+    # Proportional keypoints (fractions of bbox height from top)
+    head_top = pt(0.0)
+    head_bot = pt(0.12)
+    neck = pt(0.14)
+    l_shoulder = pt(0.16, -0.35)
+    r_shoulder = pt(0.16, 0.35)
+    l_elbow = pt(0.35, -0.45)
+    r_elbow = pt(0.35, 0.45)
+    l_hand = pt(0.52, -0.5)
+    r_hand = pt(0.52, 0.5)
+    spine_mid = pt(0.38)
+    hip = pt(0.50)
+    l_hip = pt(0.50, -0.2)
+    r_hip = pt(0.50, 0.2)
+    l_knee = pt(0.72, -0.22)
+    r_knee = pt(0.72, 0.22)
+    l_foot = pt(0.98, -0.25)
+    r_foot = pt(0.98, 0.25)
 
-    # --- Bones: build list based on coverage level ---
-    bones: list[tuple[tuple[int,int], tuple[int,int]]] = [
-        (head, neck),                    # head → neck
-        (neck, l_sh), (neck, r_sh),      # neck → shoulders
-        (l_sh, l_elb), (r_sh, r_elb),    # shoulder → elbow
+    # Coverage check: if bbox extends near bottom of screen, might be partial
+    img_h = img.shape[0]
+    near_bottom = y2 >= img_h * 0.95
+    aspect = bh / max(bw, 1)
+
+    # Determine visible bones based on coverage
+    color = (0, 230, 120) if d.cls_id == 0 else (80, 200, 255)
+    t = max(1, img.shape[1] // 640)
+
+    # Always draw upper body
+    bones_upper = [
+        (head_top, head_bot),   # head
+        (neck, spine_mid),      # neck to mid
+        (spine_mid, hip),       # torso
+        (l_shoulder, r_shoulder),  # shoulders
+        (l_shoulder, l_elbow),  # left upper arm
+        (r_shoulder, r_elbow),  # right upper arm
+        (l_elbow, l_hand),      # left forearm
+        (r_elbow, r_hand),      # right forearm
     ]
 
-    joints: list[tuple[int,int]] = [head, neck, l_sh, r_sh, l_elb, r_elb]
+    bones_lower = [
+        (hip, l_hip),           # hip spread L
+        (hip, r_hip),           # hip spread R
+        (l_hip, l_knee),        # left thigh
+        (r_hip, r_knee),        # right thigh
+        (l_knee, l_foot),       # left shin
+        (r_knee, r_foot),       # right shin
+    ]
 
-    if coverage in ("full", "upper"):
-        bones += [
-            (l_elb, l_hand), (r_elb, r_hand),  # elbow → hand
-            (neck, hip),                         # spine
-        ]
-        joints += [l_hand, r_hand, hip]
+    # Full coverage: aspect >= 2.2 and not near bottom edge
+    full_coverage = (aspect >= 2.2) and not near_bottom
 
-    if coverage == "full":
-        bones += [
-            (hip, l_knee), (hip, r_knee),       # hip → knees
-            (l_knee, l_foot), (r_knee, r_foot),  # knee → feet
-        ]
-        joints += [l_knee, r_knee, l_foot, r_foot]
+    bones_to_draw = list(bones_upper)
+    if full_coverage or aspect >= 1.8:
+        bones_to_draw.extend(bones_lower)
 
-    # --- Draw bones ---
-    for a, b in bones:
-        cv2.line(img, a, b, col, t, cv2.LINE_AA)
+    for a, b in bones_to_draw:
+        cv2.line(img, a, b, color, t + 1)
 
-    # --- Draw joint dots ---
-    for jx, jy in joints:
-        cv2.circle(img, (jx, jy), max(2, t + 1), col, -1)
-
-    # distance label (same as box mode)
-    if h > 0:
-        dist_m = max(1.0, int(35000.0 / h))
-        cv2.putText(img, f"{dist_m}m", (x1 + 4, y1 - 6),
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.45, col, 1, cv2.LINE_AA)
+    # Joint dots
+    joints = [neck, spine_mid, hip, l_shoulder, r_shoulder,
+              l_elbow, r_elbow, l_hip, r_hip]
+    if full_coverage:
+        joints.extend([l_knee, r_knee])
+    for j in joints:
+        cv2.circle(img, j, max(2, t + 1), color, -1)
 
 
-def draw_frame(frame: np.ndarray, dets: Iterable[Detection],
-               events: Sequence[SoundEvent] = (), cfg: Config | None = None,
-               now: float | None = None) -> np.ndarray:
-    """Annotated copy of one frame. `now` = clock for arrow fade (video time).
-
-    Overlay style is controlled by ``cfg.overlay_style``:
-      * "box"      — corner-accent ESP boxes (default)
-      * "skeleton" — human bone lines from detection box proportions
-      * "hidden"   — no visual overlay on targets (data only, for aim/recoil)
-    """
+def draw_frame(frame_bgr: np.ndarray, dets: Iterable[Detection],
+               events: Sequence[SoundEvent] = (), cfg: Config | None = None) -> np.ndarray:
+    """Draw all ESP elements onto a copy of the frame."""
     cfg = cfg or Config()
-    img = frame.copy()
+    img = frame_bgr.copy()
 
     style = getattr(cfg, 'overlay_style', 'box')
-    if style != 'hidden':
-        for d in dets:
-            if style == 'skeleton':
-                draw_skeleton(img, d, cfg)
-            else:
-                draw_esp_box(img, d, cfg)
 
-    # bearing arrows always drawn (independent of overlay_style)
+    for d in dets:
+        if style == "skeleton":
+            draw_skeleton(img, d, cfg)
+        elif style != "hidden":
+            draw_esp_box(img, d, cfg)
+
+    # Sound bearing arrows (always drawn regardless of box/skeleton mode)
     if events:
-        draw_bearing_arrows(img, events, cfg, now=now)
+        draw_bearing_arrows(img, events, cfg)
+
     return img
 
 
-# ------------------------------------------------------------- windows ------
+# -------------------------------------------------------- Preview window -----
 
 class PreviewWindow:
-    """Simple cv2.imshow preview (dev on macOS / quick check).
-
-    When called from a background thread (e.g. GUI pipeline), OpenCV HighGUI
-    may throw "Unknown C++ exception" because the main thread owns the event
-    loop.  In that case we gracefully degrade to a no-op so the pipeline keeps
-    running without crashing.
-    """
+    """cv2.imshow debug preview. Degrades gracefully on non-main threads."""
 
     def __init__(self, title: str = "aipubg"):
         self.title = title
-        self._degraded = False  # set True after first cv2 failure
+        self._degraded = False
 
     def show(self, frame_bgr: np.ndarray) -> bool:
+        """Show frame. Returns False if user pressed 'q' to close."""
         if self._degraded:
-            return True  # keep pipeline alive, just skip display
+            return True  # keep running but no display
         try:
             cv2.namedWindow(self.title, cv2.WINDOW_NORMAL)
             cv2.imshow(self.title, frame_bgr)
-            return (cv2.waitKey(1) & 0xFF) != ord("q")   # False => quit
+            return (cv2.waitKey(1) & 0xFF) != ord('q')
         except cv2.error:
+            # HighGUI not available from this thread — degrade silently
             self._degraded = True
-            print("[preview] cv2.imshow unavailable (background thread?) — "
-                  "degrading to no-op")
+            print("[overlay] PreviewWindow degraded (no HighGUI in thread)")
             return True
 
     def close(self) -> None:
         if not self._degraded:
             try:
                 cv2.destroyAllWindows()
-            except cv2.error:
+            except Exception:
                 pass
 
 
@@ -380,12 +353,207 @@ class _MacOverlayWindow:
 
 # -------------------------------------------------------- Windows overlay ---
 
-class _TkOverlayWindow:
-    """Always-on-top transparent tkinter overlay (Windows primary, macOS fallback).
+class _Win32OverlayWindow:
+    """Transparent always-on-top Win32 layered window (ctypes, no tkinter).
 
-    Usage: create once, then `update(frame_bgr)` each loop with the *annotated*
-    frame (same size as the screen region). On Windows run PUBG in borderless
-    window mode so the overlay stays visible.
+    Uses CreateWindowExW + UpdateLayeredWindow with a 32-bit DIB section.
+    Per-pixel alpha via premultiplied ARGB — no color-key hack needed.
+    Thread-safe: all Win32 calls are marshalled to the creating thread's
+    message pump, but since we call them from one pipeline thread and the
+    window has no input handling, it works fine cross-thread on Windows.
+
+    PUBG must be in borderless-window mode for this to show above the game.
+    """
+
+    def __init__(self, geometry: tuple[int, int] | None = None):
+        import ctypes
+        from ctypes import wintypes
+
+        self._ctypes = ctypes
+        self._closed = False
+
+        user32 = ctypes.windll.user32
+        gdi32 = ctypes.windll.gdi32
+
+        # Screen dimensions
+        sw = user32.GetSystemMetrics(0)   # SM_CXSCREEN
+        sh = user32.GetSystemMetrics(1)   # SM_CYSCREEN
+
+        if geometry:
+            w, h = geometry
+            x = (sw - w) // 2
+            y = 0
+        else:
+            w, h = sw, sh
+            x, y = 0, 0
+
+        self._w = w
+        self._h = h
+        self._x = x
+        self._y = y
+
+        # --- Create a DIB section for the bitmap (32-bit BGRA) ---
+        class BITMAPINFOHEADER(ctypes.Structure):
+            _fields_ = [
+                ("biSize", wintypes.DWORD),
+                ("biWidth", wintypes.LONG),
+                ("biHeight", wintypes.LONG),  # positive = bottom-up
+                ("biPlanes", wintypes.WORD),
+                ("biBitCount", wintypes.WORD),
+                ("biCompression", wintypes.DWORD),
+                ("biSizeImage", wintypes.DWORD),
+                ("biXPelsPerMeter", wintypes.LONG),
+                ("biYPelsPerMeter", wintypes.LONG),
+                ("biClrUsed", wintypes.DWORD),
+                ("biClrImportant", wintypes.DWORD),
+            ]
+
+        bmi = BITMAPINFOHEADER()
+        bmi.biSize = ctypes.sizeof(BITMAPINFOHEADER)
+        bmi.biWidth = w
+        bmi.biHeight = -h  # negative = top-down DIB
+        bmi.biPlanes = 1
+        bmi.biBitCount = 32
+        bmi.biCompression = 0  # BI_RGB
+
+        self._hdc_screen = user32.GetDC(None)
+        self._hdc_mem = gdi32.CreateCompatibleDC(self._hdc_screen)
+
+        # Create DIB section
+        lpBits = ctypes.c_void_p()
+        self._hbm = gdi32.CreateDIBSection(
+            self._hdc_mem, ctypes.byref(bmi), 0,
+            ctypes.byref(lpBits), None, 0)
+        old_bmp = gdi32.SelectObject(self._hdc_mem, self._hbm)
+
+        # Pointer to pixel data (BGRA top-down)
+        self._bits_ptr = lpBits
+        self._bits_size = w * h * 4
+
+        # --- Create layered window ---
+        WS_EX_LAYERED = 0x00080000
+        WS_POPUP = 0x80000000
+        GWL_EXSTYLE = -20
+
+        self._hwnd = user32.CreateWindowExW(
+            WS_EX_LAYERED,
+            "STATIC",          # window class (no interaction needed)
+            "aipubg-overlay",
+            WS_POPUP,
+            x, y, w, h,
+            None, None, None, None)
+
+        if not self._hwnd:
+            raise RuntimeError("CreateWindowExW failed for overlay")
+
+        # Select our bitmap into the memory DC (already done above)
+        gdi32.SelectObject(self._hdc_mem, self._hbm)
+
+        # Show window without activating
+        SW_SHOWNOACTIVATE = 4
+        user32.ShowWindow(self._hwnd, SW_SHOWNOACTIVATE)
+
+        # Store refs to prevent GC
+        self._old_bmp = old_bmp
+        print(f"[overlay] Win32 layered window {w}x{h} at ({x},{y}) hwnd={self._hwnd}")
+
+    def update(self, frame_bgr: np.ndarray) -> None:
+        """Push an annotated BGR frame. Near-black pixels become transparent."""
+        if self._closed:
+            return
+
+        ctypes = self._ctypes
+        wintypes = ctypes.wintypes
+        user32 = ctypes.windll.user32
+        gdi32 = ctypes.windll.gdi32
+
+        h, w = frame_bgr.shape[:2]
+
+        # Resize if needed (shouldn't normally happen)
+        if w != self._w or h != self._h:
+            return  # skip mismatched frames for now
+
+        # BGR → BGRA with per-pixel alpha
+        rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
+        mask = np.any(rgb > 8, axis=2)  # non-black pixels are visible
+
+        # Build premultiplied BGRA (UpdateLayeredWindow expects this)
+        bgra = np.empty((h, w, 4), dtype=np.uint8)
+        alpha = mask.astype(np.float32) * 0.92  # slight transparency for ESP lines
+        bgra[..., 0] = (rgb[..., 2] * alpha).astype(np.uint8)   # B premultiplied
+        bgra[..., 1] = (rgb[..., 1] * alpha).astype(np.uint8)   # G premultiplied
+        bgra[..., 2] = (rgb[..., 0] * alpha).astype(np.uint8)   # R premultiplied
+        bgra[..., 3] = (alpha * 255).astype(np.uint8)            # A
+
+        # Copy pixel data to DIB section
+        src = bgra.ctypes.data_as(ctypes.c_void_p)
+        ctypes.memmove(self._bits_ptr, src, self._bits_size)
+
+        # UpdateLayeredWindow
+        class POINT(ctypes.Structure):
+            _fields_ = [("x", wintypes.LONG), ("y", wintypes.LONG)]
+
+        class SIZE(ctypes.Structure):
+            _fields_ = [("cx", wintypes.LONG), ("cy", wintypes.LONG)]
+
+        class BLENDFUNCTION(ctypes.Structure):
+            _fields_ = [
+                ("BlendOp", wintypes.BYTE),
+                ("AlphaFormat", wintypes.BYTE),
+                ("SrcConstant", wintypes.BYTE),
+                ("DestConstant", wintypes.BYTE),
+            ]
+
+        pt_dst = POINT(self._x, self._y)
+        sz = SIZE(w, h)
+        pt_src = POINT(0, 0)
+
+        bf = BLENDFUNCTION()
+        bf.BlendOp = 0       # AC_SRC_OVER
+        bf.AlphaFormat = 0   # AC_SRC_ALPHA (premultiplied)
+        bf.SrcConstant = 255
+        bf.DestConstant = 0
+
+        ULW_ALPHA = 0x00000002
+
+        user32.UpdateLayeredWindow(
+            self._hwnd,
+            self._hdc_screen,
+            ctypes.byref(pt_dst),
+            ctypes.byref(sz),
+            self._hdc_mem,
+            ctypes.byref(pt_src),
+            0,                    # DC color
+            ctypes.byref(bf),
+            ULW_ALPHA)
+
+    def pump(self) -> bool:
+        """Process messages. Returns False if closed."""
+        return not self._closed
+
+    def close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        try:
+            user32 = ctypes.windll.user32
+            gdi32 = ctypes.windll.gdi32
+            user32.DestroyWindow(self._hwnd)
+            gdi32.DeleteObject(self._hbm)
+            gdi32.DeleteDC(self._hdc_mem)
+            user32.ReleaseDC(None, self._hdc_screen)
+        except Exception:
+            pass
+
+
+# -------------------------------------------------- Windows tkinter fallback -
+
+class _TkOverlayWindow:
+    """Always-on-top transparent tkinter overlay (fallback if Win32 fails).
+
+    NOTE: Requires being created on the same thread that calls update()/pump().
+    In GUI mode this means it must run in the pipeline thread. Works but may
+    conflict with a parent Tk root — prefer _Win32OverlayWindow when possible.
     """
 
     def __init__(self, geometry: tuple[int, int] | None = None):
@@ -449,11 +617,19 @@ def OverlayWindow(geometry: tuple[int, int] | None = None):  # noqa: N802
     """Factory: returns the best overlay window for the current platform.
 
     macOS → _MacOverlayWindow (pyobjc NSWindow, per-pixel alpha)
-    Windows → _TkOverlayWindow (tkinter -transparentcolor)
+    Windows → _Win32OverlayWindow (ctypes layered window, no tkinter needed)
+              falls back to _TkOverlayWindow if Win32 creation fails
     """
     if sys.platform == "darwin":
         return _MacOverlayWindow(geometry=geometry)
-    else:
+
+    # Windows: try native Win32 first, fall back to tkinter
+    try:
+        win = _Win32OverlayWindow(geometry=geometry)
+        print("[overlay] using Win32 layered window (native)")
+        return win
+    except Exception as e:
+        print(f"[overlay] Win32 failed ({e}), falling back to tkinter")
         return _TkOverlayWindow(geometry=geometry)
 
 
@@ -463,7 +639,7 @@ def make_overlay_frame(frame_bgr: np.ndarray, dets: Iterable[Detection],
     """draw_frame + key-color background so the overlay can punch holes."""
     cfg = cfg or Config()
     img = draw_frame(frame_bgr, dets, events, cfg)
-    # background = near-black (becomes transparent via key color / alpha)
+    # background = near-black (becomes transparent via alpha / key color)
     bg = np.zeros_like(img)
     out = np.where(np.any(img > 8, axis=2, keepdims=True), img, bg)
     return out.astype(np.uint8)

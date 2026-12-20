@@ -682,18 +682,17 @@ class ControlPanel:
                 sens_x=self.sl_sens_x.get(),
                 sens_y=self.sl_sens_y.get(),
                 scope_zoom=self.sl_scope_zoom.get(),
-                aim_inject=False,
+                aim_inject=True,  # GUI mode: inject when aim toggle is on
                 recoil=self.chk_recoil_on.get(),
-                recoil_inject=False,
+                recoil_inject=True,  # GUI mode: inject when recoil toggle is on
                 trigger_key=self._trigger_key_value(),
                 spray=self.cfg.spray_pattern,
                 spray_blend=self.cfg.spray_blend,
                 weapon_detect=self.chk_weapon_detect.get(),
-                # cv2.imshow doesn't work from a background thread on macOS;
-                # if user wants visual feedback they should use the overlay toggle.
-                # Only honour preview when running headless (no GUI) — here we
-                # always set preview=False and rely on overlay instead.
-                preview=False,
+                # Preview (cv2.imshow): works from background thread on Windows;
+                # macOS needs main-thread event loop so we skip it there.
+                preview=(self.chk_preview.get() if hasattr(self, 'chk_preview') else False)
+                        and not _IS_MACOS,
                 overlay=self.chk_overlay.get() if hasattr(self, 'chk_overlay') else False,
                 headless=False,
                 save=None,

@@ -46,6 +46,9 @@ def main():
         "tkinter.ttk",
         "tkinter.filedialog",
         "tkinter.messagebox",
+        # Windows overlay (ctypes Win32)
+        "ctypes",
+        "ctypes.wintypes",
     ]
 
     # Data files to include (models)
