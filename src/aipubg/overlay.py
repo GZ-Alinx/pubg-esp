@@ -77,7 +77,7 @@ def draw_bearing_arrows(img: np.ndarray, events: Sequence[SoundEvent],
 
     for ev in events:
         bearing = ev.bearing_deg  # -90..+90 (left..right)
-        intensity = min(ev.intensity / 0.5, 1.0)
+        intensity = min(ev.strength / 0.5, 1.0)
         alpha = max(0.3, intensity)
 
         # arrow position on a circle around center

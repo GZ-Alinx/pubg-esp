@@ -228,6 +228,63 @@ class SoundEventRing:
             return list(self._events)
 
 
+def _find_loopback_device() -> int | None:
+    """Auto-detect a WASAPI loopback device on Windows.
+
+    Returns the device index of the first stereo input that looks like a
+    loopback capture (name contains 'loopback', 'what u hear', 'mix', or
+    'stereo mix'), or None if no match found.
+    """
+    import sys
+    if sys.platform != "win32":
+        return None
+
+    try:
+        import sounddevice as sd
+        devices = sd.query_devices()
+        # Look for input devices with loopback-like names
+        candidates = []
+        for i, dev in enumerate(devices):
+            if dev.get("max_input_channels", 0) >= 2:
+                name = dev.get("name", "").lower()
+                if any(kw in name for kw in ("loopback", "what u hear",
+                                              "stereo mix", "mix", "wave out")):
+                    candidates.append(i)
+
+        # If no keyword match, try WASAPI host API enumeration
+        if not candidates:
+            try:
+                hostapis = sd.query_hostapis()
+                wasapi_idx = None
+                for hi, api in enumerate(hostapis):
+                    if "WASAPI" in api.get("name", ""):
+                        wasapi_idx = hi
+                        break
+                if wasapi_idx is not None:
+                    # Find default output device and look for its loopback pair
+                    default_out = sd.default.device[1]  # output device index
+                    if isinstance(default_out, int) and default_out >= 0:
+                        out_dev = devices[default_out]
+                        out_name = out_dev.get("name", "")
+                        # WASAPI loopback devices typically share the same name
+                        for i, dev in enumerate(devices):
+                            if (dev.get("max_input_channels", 0) >= 2
+                                    and dev.get("hostapi") == wasapi_idx
+                                    and out_name in dev.get("name", "")):
+                                candidates.append(i)
+            except Exception:
+                pass
+
+        if candidates:
+            print(f"[audio]   auto-detected loopback device #{candidates[0]} "
+                  f"({devices[candidates[0]].get('name', '?')})")
+            return candidates[0]
+    except Exception as e:
+        print(f"[audio]   loopback detection failed: {e}")
+
+    return None
+
+
 def start_loopback_capture(
     analyzer: AudioBearingAnalyzer,
     ring: SoundEventRing,
@@ -236,11 +293,21 @@ def start_loopback_capture(
     """Capture default/loopback stereo output and feed the analyzer.
 
     On Windows prefer a WASAPI loopback device (see README); pass its index
-    as `device`. Uses sounddevice raw InputStream in a daemon thread.
+    as `device`. If device is None on Windows, auto-detects a suitable
+    loopback device. Uses sounddevice raw InputStream in a daemon thread.
     """
+    import sys
     import sounddevice as sd
 
     cfg = analyzer.cfg
+
+    # Auto-detect loopback device on Windows if not specified
+    resolved_device = device
+    if resolved_device is None and sys.platform == "win32":
+        resolved_device = _find_loopback_device()
+        if resolved_device is None:
+            print("[audio]   WARNING: no loopback device found, using default input")
+            print("[audio]          (may capture mic instead of game audio)")
 
     def _cb(indata, frames, time_info, status):  # noqa: ANN001, ANN202
         ev = analyzer.process_block(np.asarray(indata))
@@ -252,7 +319,7 @@ def start_loopback_capture(
         channels=2,
         dtype="float32",
         blocksize=analyzer.win,
-        device=device,
+        device=resolved_device,
         callback=_cb,
     )
     stream.start()
@@ -263,6 +330,7 @@ def start_loopback_capture(
 
 
 def list_audio_devices() -> None:
+    """Print all audio devices with indices for manual selection."""
     import sounddevice as sd
 
     print(sd.query_devices())
